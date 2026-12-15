@@ -212,9 +212,11 @@ class MusicCatalogService:
             tracks = await self._tracks.list_popular(collection.size)
         return CollectionView(collection, tracks)
 
-    async def collections(self, now: datetime) -> list[CollectionView]:
+    async def collections(
+        self, now: datetime, mixes: tuple[Collection, ...] = MIXES,
+    ) -> list[CollectionView]:
         """Все готовые подборки; пустые не показываем — «плейлист из нуля песен» как поломка."""
-        views = await self.mixes(MIXES)
+        views = await self.mixes(mixes)
         for collection in COLLECTIONS:
             if collection.kind is not CollectionKind.CURATED:
                 views.append(await self.collection(collection, now))

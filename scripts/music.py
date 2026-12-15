@@ -79,7 +79,7 @@ async def send_audio(client, bot, path, track, seconds):
     artist, title = track
     async with client.conversation(bot, timeout=90) as chat:
         message = await chat.send_file(
-            str(path), mime_type="audio/mpeg", attributes=[
+            str(path), silent=True, mime_type="audio/mpeg", attributes=[
                 DocumentAttributeAudio(duration=seconds, performer=artist, title=title),
                 DocumentAttributeFilename("track.mp3"),
             ],

@@ -10,12 +10,9 @@
 
 from __future__ import annotations
 
-import csv
 import logging
 from datetime import UTC, datetime
-from functools import cache
 from html import escape
-from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.enums import ChatType
@@ -37,6 +34,7 @@ from app.application.services.music_catalog_service import (
 )
 from app.bot.keyboards.common import MUSIC_RENAME_PREFIX, music_keyboard
 from app.bot.security import is_admin
+from app.config.music import CHART_KEYS
 from app.config.settings import AppConfig
 from app.domain.music.track import AudioUpload, track_key, track_name
 
@@ -98,15 +96,6 @@ def _upload(message: Message) -> AudioUpload | None:
     )
 
 
-@cache
-def _chart_keys() -> frozenset[str]:
-    path = Path(__file__).resolve().parents[3] / "content" / "kz1000.csv"
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        return frozenset(
-            track_key(row["performer"], row["title"]) for row in csv.DictReader(stream)
-        )
-
-
 def channel_upload(message: Message, config: AppConfig) -> AudioUpload | None:
     bot = config.bot
     if (
@@ -123,7 +112,7 @@ def channel_upload(message: Message, config: AppConfig) -> AudioUpload | None:
     if upload is None:
         return None
     name = track_name(upload)
-    return upload if track_key(name.performer, name.title) in _chart_keys() else None
+    return upload if track_key(name.performer, name.title) in CHART_KEYS else None
 
 
 @router.channel_post(F.audio)

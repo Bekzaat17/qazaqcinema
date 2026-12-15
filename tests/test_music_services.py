@@ -664,3 +664,24 @@ def test_curated_chart_matches() -> None:
     for mix in MIXES:
         assert len(set(mix.keys)) == mix.size
         assert set(mix.keys) <= keys
+
+
+async def test_chart_overlap_and_non_chart_exclusion() -> None:
+    from app.config.music import ALL_MIXES
+
+    service, tracks, *_ = _catalog()
+    for i, (artist, title) in enumerate([
+        ("HoliznaCC0", "Vintage"), ("Sadraddin", "Аэропорт"),
+        ("Ұланғасыр Қами", "Фата"), ("Kimo Sounds", "Rise Slow"),
+    ], 1):
+        await service.ingest(AudioUpload(
+            str(i), str(i), 190, title=title, performer=artist,
+        ), 42, _NOW)
+    result = {
+        view.collection.key: [t.id for t in view.tracks]
+        for view in await service.collections(_NOW, ALL_MIXES)
+        if view.collection.keys
+    }
+    assert result == {"vip_qazaq": [2], "apple_kz": [2], "shazam_kz": [4], "youtube_kz": [3]}
+    await tracks.hide(2)
+    assert not (await service.mixes(ALL_MIXES))[0].tracks

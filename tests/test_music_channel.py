@@ -1,5 +1,6 @@
 from aiogram.types import Message
-from app.bot.handlers.music import _chart_keys, channel_upload, router
+from app.bot.handlers.music import channel_upload, router
+from app.config.music import CHART_KEYS, CHART_MIXES
 from app.config.settings import AppConfig
 
 
@@ -9,7 +10,8 @@ def test_channel_import(monkeypatch) -> None:
     monkeypatch.setenv("BOT_ADMIN_USER_IDS", "42")
     config = AppConfig()
     assert "channel_post" in router.resolve_used_update_types()
-    assert len(_chart_keys()) == 1000
+    assert len(CHART_KEYS) == 1000
+    assert [m.size for m in CHART_MIXES] == [200, 147, 653]
     post = Message.model_validate({
         "message_id": 1, "date": 1700000000, "chat": {"id": -10042, "type": "channel"},
         "audio": {"file_id": "a", "file_unique_id": "b", "duration": 210,

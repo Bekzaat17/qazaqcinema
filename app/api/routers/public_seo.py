@@ -50,10 +50,10 @@ from app.application.services.catalog_service import SEO_PAGE_SIZE, CatalogServi
 from app.application.services.music_catalog_service import MusicCatalogService
 from app.application.services.playlist_service import PlaylistService
 from app.application.services.seo_service import HubSeo, MovieSeo, SeoBuilder
+from app.config.music import ALL_MIXES
 from app.config.settings import AppConfig
 from app.domain.catalog.categories import Category, get_category
 from app.domain.entities.movie import Movie
-from app.domain.music.collections import MIXES
 from app.domain.music.seo import MUSIC_PATH, artist_path, mix_path, playlist_path, track_path
 from app.domain.music.track import track_key
 from app.domain.seo.hubs import (
@@ -660,7 +660,7 @@ async def _music_entries(
         _url_entry(f"{site}{MUSIC_PATH}", priority="0.9", changefreq="daily", lastmod=lastmod)
     ]
     available = {track_key(t.performer, t.title) for t in tracks if t.id is not None}
-    for mix in MIXES:
+    for mix in ALL_MIXES:
         if not available.isdisjoint(mix.keys):
             entries.append(
                 _url_entry(f"{site}{mix_path(mix.key)}", priority="0.8", changefreq="daily")

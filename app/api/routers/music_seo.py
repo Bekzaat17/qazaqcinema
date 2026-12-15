@@ -22,8 +22,8 @@ from fastapi.templating import Jinja2Templates
 
 from app.application.services.music_catalog_service import MusicCatalogService
 from app.application.services.playlist_service import PlaylistService
+from app.config.music import ALL_MIXES
 from app.config.settings import AppConfig
-from app.domain.music.collections import MIXES
 from app.domain.music.playlist import Playlist
 from app.domain.music.seo import (
     MUSIC_PATH,
@@ -149,7 +149,7 @@ async def music_index(
         "Қазақша және әлемдік әндер: тыңдаушылар өздері толтыратын каталог. Telegram-да тегін "
         "тыңдаңыз, плейлист жинаңыз. Казахские песни слушать онлайн бесплатно в Telegram."
     )[:160]
-    mixes = await music.mixes(MIXES)
+    mixes = await music.mixes(ALL_MIXES)
     blocks = [
         _Block(
             "Дайын плейлистер",
@@ -212,7 +212,7 @@ async def mix_page(
     music: FromDishka[MusicCatalogService],
     config: FromDishka[AppConfig],
 ) -> Response:
-    mix = next((item for item in MIXES if item.key == key), None)
+    mix = next((item for item in ALL_MIXES if item.key == key), None)
     if mix is None:
         raise HTTPException(status_code=404, detail="mix not found")
     tracks = (await music.mixes((mix,)))[0].tracks
@@ -424,7 +424,7 @@ async def track_page(
     }
     song_key = track_key(track.performer, track.title)
     related = [
-        (mix.title, mix_path(mix.key)) for mix in MIXES if song_key in mix.keys
+        (mix.title, mix_path(mix.key)) for mix in ALL_MIXES if song_key in mix.keys
     ]
     playlists = [
         {"title": p.title, "count": p.track_count, "path": playlist_path(p.share_code)}

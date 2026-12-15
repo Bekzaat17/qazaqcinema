@@ -44,6 +44,7 @@ from app.application.services.music_delivery_service import (
 )
 from app.application.services.music_library_service import MusicLibraryService
 from app.application.services.playlist_service import PlaylistService, PlaylistView
+from app.config.music import ALL_MIXES, CHART_MIXES
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
 from app.domain.music.collections import get_collection
@@ -124,7 +125,7 @@ async def collections(
     _user: User = Depends(get_current_user),
 ) -> list[CollectionOut]:
     """Готовые плейлисты из каталога: хиты недели, новые, лучшие."""
-    return [collection_out(view) for view in await music.collections(_now())]
+    return [collection_out(view) for view in await music.collections(_now(), ALL_MIXES)]
 
 
 @router.get("/collections/{key}", response_model=CollectionDetailOut, dependencies=[_read])
@@ -133,7 +134,7 @@ async def collection(
     music: FromDishka[MusicCatalogService],
     _user: User = Depends(get_current_user),
 ) -> CollectionDetailOut:
-    found = get_collection(key)
+    found = get_collection(key) or next((c for c in CHART_MIXES if c.key == key), None)
     if found is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
     return collection_detail(await music.collection(found, _now()))
