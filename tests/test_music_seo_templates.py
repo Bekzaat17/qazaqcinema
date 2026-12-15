@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from app.api.routers.music_seo import _TEMPLATES, _Block, _view
+from app.api.routers.music_seo import _TEMPLATES, _Block, _nav, _Tile, _view
 from app.application.ports.music import TrackStats
 from app.domain.music.track import Track
+from app.domain.seo.pagination import paginate
 
 
 def _track(track_id: int, title: str, performer: str) -> Track:
@@ -107,3 +108,44 @@ async def test_public_mix_and_sitemap_match_visible_catalog() -> None:
     with pytest.raises(HTTPException) as error:
         await mix_page("vip_qazaq", request, music, config)
     assert error.value.status_code == 404
+
+
+def test_list_page_renders_section_nav_genre_tiles_more_link_and_pager() -> None:
+    meta = {
+        "title": "t", "description": "d", "canonical": "c", "og_type": "website",
+        "heading": "Барлық әндер", "subtitle": "s", "telegram_url": "https://t.me/x",
+        "gradient": "red", "initials": "♪", "crumbs": [], "jsonld": "{}",
+        "nav": _nav("songs"),
+    }
+    tile = _Tile("Рэп", "Miyagi", "/music/mix/rap", "red", 20)
+    html = _TEMPLATES.get_template("music_list.html").render(
+        **_base(), section="music", meta=meta,
+        blocks=[
+            _Block("Жанрлар", [], [], (tile,), ("Барлық жанрлар", "/music/mixes")),
+            _Block("Әндер", [_view(_track(5, "Ауру", "Қайрат Нұртас"))], []),
+        ],
+        pager=paginate(path="/music/songs", page=2, total=120, size=50),
+    )
+    assert 'href="/music/songs" aria-current="page"' in html
+    assert 'href="/music/artists"' in html and 'href="/music/playlists"' in html
+    assert 'href="/music/mix/rap"' in html and "20 ән" in html
+    assert 'href="/music/mixes">Барлық жанрлар →' in html
+    assert 'href="/music/songs?page=3" rel="next"' in html
+    assert 'href="/music/songs" rel="prev"' in html
+
+
+def test_footer_groups_links_by_section_and_puts_current_section_first() -> None:
+    meta = {
+        "title": "t", "description": "d", "canonical": "c", "og_type": "website",
+        "heading": "h", "subtitle": "s", "telegram_url": "https://t.me/x",
+        "gradient": "red", "initials": "♪", "crumbs": [], "jsonld": "{}",
+    }
+    template = _TEMPLATES.get_template("music_list.html")
+    music = template.render(**_base(), section="music", meta=meta, blocks=[])
+    cinema = template.render(**_base(), section="", meta=meta, blocks=[])
+    footer = music[music.index('<footer class="site">'):]
+    assert footer.index("/music/songs") < footer.index("/catalog/new")
+    assert "© QazaqMusic" in footer and "start=seo-music" in footer
+    footer = cinema[cinema.index('<footer class="site">'):]
+    assert footer.index("/catalog/new") < footer.index("/music/songs")
+    assert "© QazaqCinema" in footer

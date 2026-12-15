@@ -37,6 +37,7 @@ from app.domain.music.track import (
     track_key,
     track_name,
 )
+from app.domain.seo.pagination import PageSlice, page_offset
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +260,16 @@ class MusicCatalogService:
 
     async def performers(self, limit: int) -> list[tuple[str, int]]:
         return await self._tracks.performers(limit)
+
+    async def songs_page(self, page: int, size: int) -> PageSlice[Track]:
+        """Страница SEO-каталога песен. Порядок — свежие выше и по id: он не «плывёт»,
+        поэтому трек не перескакивает между `?page=2` и `?page=3` между обходами."""
+        items = await self._tracks.list_recent(size, page_offset(page, size))
+        return PageSlice(items, await self._tracks.count_visible())
+
+    async def performers_page(self, page: int, size: int) -> PageSlice[tuple[str, int]]:
+        items = await self._tracks.performers(size, page_offset(page, size))
+        return PageSlice(items, await self._tracks.count_performers())
 
     async def all_tracks(self) -> list[Track]:
         """Весь видимый каталог — только для sitemap."""

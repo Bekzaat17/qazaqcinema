@@ -4,7 +4,7 @@ import { CircleUserRound, Headphones } from "../ui-kit/adapters/icons";
 
 import { Brand } from "../ui-kit";
 import type { UserStatus } from "../lib/api";
-import { haptic } from "../lib/telegram";
+import { getInitData, haptic } from "../lib/telegram";
 import { navigateApp } from "../music/launch";
 
 const STATUS_DOT: Partial<Record<UserStatus, string>> = {
@@ -20,13 +20,18 @@ export default function TopBar({
   onProfile: () => void;
 }) {
   const dot = STATUS_DOT[status];
+  const inTelegram = Boolean(getInitData());
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/5 bg-bg/80 px-4 py-3 backdrop-blur-xl">
       <Brand product="cinema" compact />
       <div className="flex items-center gap-2">
+        {/* В Telegram — переключение экрана без перезагрузки (`navigateApp`). В обычном
+            браузере Mini App всё равно не откроется, поэтому гость идёт на SSR-раздел
+            `/music`: там каталог песен и дорога в бота, а не тупик «откройте в Telegram». */}
         <a
-          href="/?app=music"
+          href={inTelegram ? "/?app=music" : "/music"}
           onClick={(event) => {
+            if (!inTelegram) return;
             event.preventDefault();
             haptic.light();
             navigateApp("music");

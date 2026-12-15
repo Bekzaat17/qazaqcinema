@@ -296,12 +296,18 @@
 
       /* ── Подвал ──────────────────────────────────────────────────────────── */
       footer.site {
-        margin-top: 52px; padding-top: 20px; border-top: 1px solid var(--line);
+        margin-top: 52px; padding-top: 22px; border-top: 1px solid var(--line);
         color: var(--muted); font-size: 0.85rem;
-        display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center;
       }
       footer.site a:hover { color: var(--fg); }
-      footer.site .grow { margin-left: auto; }
+      .fgroups { display: flex; flex-wrap: wrap; gap: 18px 56px; }
+      .fgroup { display: flex; flex-direction: column; gap: 8px; }
+      .fgroup .fhead { color: var(--fg); font-weight: 700; margin-bottom: 2px; }
+      .fbottom {
+        display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+        justify-content: space-between; margin-top: 22px; padding-top: 16px;
+        border-top: 1px solid var(--line);
+      }
       /* ── Телефон ──────────────────────────────────────────────────────────
          Большинство заходов — с телефона, поэтому узкий экран здесь не «деградация»,
          а основной случай: шапка переносит поиск на свою строку, сетка встаёт в две
@@ -327,8 +333,8 @@
         .movie-art { flex: none; width: min(62%, 220px); align-self: center; }
         .chips.facts { flex-wrap: wrap; overflow: visible; }
         .cta { width: 100%; justify-content: center; }
-        footer.site { gap: 10px 14px; }
-        footer.site .grow { margin-left: 0; }
+        .fgroups { gap: 18px 40px; }
+        .fbottom { flex-direction: column; align-items: flex-start; }
       }
       /* Совсем узкие экраны (320–360 px): подписи в кнопках листалки не должны
          растягивать её в две строки. */
@@ -373,13 +379,30 @@
     <div class="wrap">
       {% block body %}{% endblock %}
 
+      {# Подвал из двух групп — кино и музыка, своя группа первой. Раньше ссылки обоих
+         разделов шли одной строкой вперемешку и читались как одно меню. Ссылки на соседний
+         раздел остаются: это перелинковка между ними для краулера. #}
+      {% set cinema_links = [("Барлық фильмдер", "/catalog"), ("Жаңа түскен", "/catalog/new"), ("Танымал", "/catalog/popular")] %}
+      {% set music_links = [("Барлық әндер", "/music/songs"), ("Жанрлар", "/music/mixes"), ("Орындаушылар", "/music/artists"), ("Плейлистер", "/music/playlists")] %}
+      {% set groups = [("QazaqMusic", "/music", music_links), ("QazaqCinema", "/catalog", cinema_links)] if section == "music" else [("QazaqCinema", "/catalog", cinema_links), ("QazaqMusic", "/music", music_links)] %}
       <footer class="site">
-        <a href="/catalog">Барлық фильмдер</a>
-        <a href="/catalog/new">Жаңа түскен</a>
-        <a href="/catalog/popular">Танымал</a>
-        <a href="/music">Қазақша әндер</a>
-        <a class="grow" href="https://t.me/{{ bot_username }}?start=seo" rel="nofollow">Telegram-да ашу</a>
-        <span>© QazaqCinema — қазақша мультфильмдер мен аниме</span>
+        <div class="fgroups">
+          {% for g in groups %}
+          <nav class="fgroup" aria-label="{{ g[0] }}">
+            <a class="fhead" href="{{ g[1] }}">{{ g[0] }}</a>
+            {% for l in g[2] %}<a href="{{ l[1] }}">{{ l[0] }}</a>{% endfor %}
+          </nav>
+          {% endfor %}
+        </div>
+        <div class="fbottom">
+          {% if section == "music" %}
+          <span>© QazaqMusic — қазақша әндер Telegram-да тегін</span>
+          <a href="https://t.me/{{ bot_username }}?start=seo-music" rel="nofollow">Telegram-да ашу</a>
+          {% else %}
+          <span>© QazaqCinema — қазақша мультфильмдер мен аниме</span>
+          <a href="https://t.me/{{ bot_username }}?start=seo" rel="nofollow">Telegram-да ашу</a>
+          {% endif %}
+        </div>
       </footer>
     </div>
   </body>

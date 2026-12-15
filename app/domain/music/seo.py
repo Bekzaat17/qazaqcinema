@@ -16,6 +16,18 @@ MUSIC_PATH = "/music"
 TRACK_PREFIX = "/music/"
 ARTIST_PREFIX = "/music/artist/"
 PLAYLIST_PREFIX = "/music/playlist/"
+# Списки раздела. ⚠️ Ни один не начинается с цифры: `/music/<id>-<slug>` — трек, и роутер
+# различает их только этим (страницы списков объявлены раньше трека).
+SONGS_PATH = "/music/songs"
+ARTISTS_PATH = "/music/artists"
+PLAYLISTS_PATH = "/music/playlists"
+MIXES_PATH = "/music/mixes"
+
+# Сколько позиций на странице списка. Строка трека — текст без картинки, поэтому их
+# больше, чем карточек фильмов: страница остаётся лёгкой, а глубина обхода — меньше.
+SONGS_PAGE_SIZE = 50
+ARTISTS_PAGE_SIZE = 120
+PLAYLISTS_PAGE_SIZE = 48
 
 _LEADING_ID = re.compile(r"^(\d+)(?:-|$)")
 

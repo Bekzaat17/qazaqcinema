@@ -92,7 +92,7 @@ export default function MusicApp() {
         </header>
         {phase === "loading" && <div className="py-24 text-center text-muted">Жүктелуде…</div>}
         {phase === "error" && <LoadError onRetry={() => void bootstrap()} />}
-        {phase === "no_telegram" && <NotInTelegram />}
+        {phase === "no_telegram" && <NotInTelegram browseHref="/music" browseLabel="Әндерді қарау" />}
         {phase === "session_expired" && <SessionExpired />}
         {phase === "ready" && <MusicScreens />}
       </div>

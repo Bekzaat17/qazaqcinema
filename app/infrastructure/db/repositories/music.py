@@ -301,7 +301,7 @@ class PgTrackRepository:
         )
         return [_track_to_domain(m) for m in await self._session.scalars(stmt)]
 
-    async def performers(self, limit: int) -> list[tuple[str, int]]:
+    async def performers(self, limit: int, offset: int = 0) -> list[tuple[str, int]]:
         count = func.count().label("tracks")
         rows = await self._session.execute(
             select(TrackModel.performer, count)
@@ -309,8 +309,17 @@ class PgTrackRepository:
             .group_by(TrackModel.performer)
             .order_by(count.desc(), TrackModel.performer)
             .limit(limit)
+            .offset(offset)
         )
         return [(str(name), int(total)) for name, total in rows]
+
+    async def count_visible(self) -> int:
+        stmt = select(func.count()).select_from(TrackModel).where(_visible)
+        return int(await self._session.scalar(stmt) or 0)
+
+    async def count_performers(self) -> int:
+        stmt = select(func.count(func.distinct(TrackModel.performer))).where(_visible)
+        return int(await self._session.scalar(stmt) or 0)
 
     async def list_all(self) -> list[Track]:
         stmt = select(TrackModel).where(_visible).order_by(TrackModel.id)
@@ -446,18 +455,25 @@ class PgPlaylistRepository:
         )
         await self._session.commit()
 
-    async def list_public(self, limit: int) -> list[Playlist]:
+    _listed = and_(PlaylistModel.is_public.is_(True), PlaylistModel.track_count > 0)
+
+    async def list_public(self, limit: int, offset: int = 0) -> list[Playlist]:
         models = await self._session.scalars(
             select(PlaylistModel)
-            .where(PlaylistModel.is_public.is_(True), PlaylistModel.track_count > 0)
+            .where(self._listed)
             .order_by(
                 PlaylistModel.saves_count.desc(),
                 PlaylistModel.updated_at.desc(),
                 PlaylistModel.id.desc(),
             )
             .limit(limit)
+            .offset(offset)
         )
         return [self._to_domain(model) for model in models]
+
+    async def count_public(self) -> int:
+        stmt = select(func.count()).select_from(PlaylistModel).where(self._listed)
+        return int(await self._session.scalar(stmt) or 0)
 
     async def public_with_track(self, track_id: int, limit: int) -> list[Playlist]:
         models = await self._session.scalars(

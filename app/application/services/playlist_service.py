@@ -15,6 +15,7 @@ from app.domain.music.playlist import (
     playlist_title,
 )
 from app.domain.music.track import Track
+from app.domain.seo.pagination import PageSlice, page_offset
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +91,10 @@ class PlaylistService:
 
     async def list_public(self, limit: int) -> list[Playlist]:
         return await self._playlists.list_public(limit)
+
+    async def public_page(self, page: int, size: int) -> PageSlice[Playlist]:
+        items = await self._playlists.list_public(size, page_offset(page, size))
+        return PageSlice(items, await self._playlists.count_public())
 
     async def delete(self, owner_id: int, playlist_id: int) -> bool:
         if await self._owned(owner_id, playlist_id) is None:

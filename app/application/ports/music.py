@@ -106,8 +106,16 @@ class TrackRepository(Protocol):
         """
         ...
 
-    async def performers(self, limit: int) -> list[tuple[str, int]]:
+    async def performers(self, limit: int, offset: int = 0) -> list[tuple[str, int]]:
         """Исполнители каталога и число их треков — для SEO-страниц и sitemap."""
+        ...
+
+    async def count_visible(self) -> int:
+        """Сколько видимых треков — для пагинации SEO-каталога."""
+        ...
+
+    async def count_performers(self) -> int:
+        """Сколько разных исполнителей (по тому же `performer`, что `performers`)."""
         ...
 
     async def list_all(self) -> list[Track]:
@@ -143,8 +151,12 @@ class PlaylistRepository(Protocol):
     async def rename(self, playlist_id: int, title: str, at: datetime) -> None: ...
     async def set_public(self, playlist_id: int, is_public: bool, at: datetime) -> None: ...
 
-    async def list_public(self, limit: int) -> list[Playlist]:
+    async def list_public(self, limit: int, offset: int = 0) -> list[Playlist]:
         """Открытые всем и непустые: сначала самые сохраняемые."""
+        ...
+
+    async def count_public(self) -> int:
+        """Сколько открытых непустых плейлистов — для пагинации SEO-страницы."""
         ...
 
     async def increment_saves(self, playlist_id: int) -> None: ...

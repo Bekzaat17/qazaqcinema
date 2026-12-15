@@ -89,6 +89,19 @@ class Pagination:
         return out
 
 
+@dataclass(frozen=True, slots=True)
+class PageSlice[T]:
+    """Срез списка для SEO-страницы и total — из него считается число страниц."""
+
+    items: list[T]
+    total: int
+
+
+def page_offset(page: int, size: int) -> int:
+    """Сколько позиций пропустить до страницы `page` (нумерация с единицы)."""
+    return (max(page, 1) - 1) * size
+
+
 def page_count(total: int, size: int) -> int:
     """Сколько страниц у списка. Пустой список — всё равно одна (её и отдаём с 200)."""
     if size < 1:

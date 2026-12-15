@@ -43,7 +43,13 @@ export function SearchEmpty({ query }: { query: string }) {
  * чтобы такие заходы были различимы), плюс запасной путь в SSR-каталог для тех, кому
  * сперва хочется посмотреть, что вообще есть.
  */
-export function NotInTelegram() {
+export function NotInTelegram({
+  browseHref = "/catalog",
+  browseLabel = "Каталогты қарау",
+}: {
+  browseHref?: string;
+  browseLabel?: string;
+} = {}) {
   return (
     <Wrap
       icon={<Send size={28} />}
@@ -60,11 +66,11 @@ export function NotInTelegram() {
           Telegram-да ашу
         </a>
         <a
-          href="/catalog"
+          href={browseHref}
           className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-border bg-elevated px-5 py-3 text-sm font-medium text-muted active:bg-surface-2"
         >
           <LayoutGrid size={16} />
-          Каталогты қарау
+          {browseLabel}
         </a>
       </div>
     </Wrap>

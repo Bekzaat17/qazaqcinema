@@ -45,6 +45,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from app.api.paging import page_gate
 from app.application.ports.storage import thumb_url
 from app.application.services.catalog_service import SEO_PAGE_SIZE, CatalogService
 from app.application.services.music_catalog_service import MusicCatalogService
@@ -54,7 +55,20 @@ from app.config.music import ALL_MIXES
 from app.config.settings import AppConfig
 from app.domain.catalog.categories import Category, get_category
 from app.domain.entities.movie import Movie
-from app.domain.music.seo import MUSIC_PATH, artist_path, mix_path, playlist_path, track_path
+from app.domain.music.seo import (
+    ARTISTS_PAGE_SIZE,
+    ARTISTS_PATH,
+    MIXES_PATH,
+    MUSIC_PATH,
+    PLAYLISTS_PAGE_SIZE,
+    PLAYLISTS_PATH,
+    SONGS_PAGE_SIZE,
+    SONGS_PATH,
+    artist_path,
+    mix_path,
+    playlist_path,
+    track_path,
+)
 from app.domain.music.track import track_key
 from app.domain.seo.hubs import (
     COLLECTIONS,
@@ -248,20 +262,6 @@ async def _paged(
     return items, pager, slice_.total
 
 
-def _page_gate(request: Request, path: str, page: int) -> RedirectResponse | None:
-    """Канонизация номера страницы: мусор → 404, `?page=1` → 301 на чистый URL.
-
-    404, а не ошибка валидации: `?page=0` — это «такой страницы нет», и в отчётах
-    Search Console оно должно выглядеть именно так, а не как сбой сервера.
-    """
-    if page < 1:
-        raise HTTPException(status_code=404, detail="page out of range")
-    if page == 1 and request.query_params.get("page") is not None:
-        # Один документ обязан иметь один адрес, иначе это дубль чистого URL.
-        return RedirectResponse(url=path, status_code=301)
-    return None
-
-
 router = APIRouter(tags=["seo"], route_class=DishkaRoute, include_in_schema=False)
 
 
@@ -376,7 +376,7 @@ async def catalog_page(
             },
         )
 
-    if (redirect := _page_gate(request, _CATALOG_PATH, page)) is not None:
+    if (redirect := page_gate(request, _CATALOG_PATH, page)) is not None:
         return redirect
     items, pager, total = await _paged(catalog, seo, hub=None, path=_CATALOG_PATH, page=page)
 
@@ -420,7 +420,7 @@ async def hub_page(
     if hub is None:
         raise HTTPException(status_code=404, detail="hub not found")
 
-    if (redirect := _page_gate(request, hub.path, page)) is not None:
+    if (redirect := page_gate(request, hub.path, page)) is not None:
         return redirect
 
     items, pager, total = await _paged(catalog, seo, hub=hub, path=hub.path, page=page)
@@ -657,19 +657,40 @@ async def _music_entries(
     newest = max((t.created_at for t in tracks if t.created_at), default=None)
     lastmod = newest.date().isoformat() if newest else None
     entries = [
-        _url_entry(f"{site}{MUSIC_PATH}", priority="0.9", changefreq="daily", lastmod=lastmod)
+        _url_entry(f"{site}{MUSIC_PATH}", priority="0.9", changefreq="daily", lastmod=lastmod),
+        # Весь каталог песен постранично: по нему краулер доходит до каждого трека.
+        _url_entry(f"{site}{SONGS_PATH}", priority="0.9", changefreq="daily", lastmod=lastmod),
+        _url_entry(
+            f"{site}{MIXES_PATH}", priority="0.8", changefreq="weekly", lastmod=lastmod
+        ),
     ]
+    entries += _pagination_entries(f"{site}{SONGS_PATH}", len(tracks), lastmod, SONGS_PAGE_SIZE)
+    # Подборки-жанры: только те, где есть хоть одна песня каталога, — ровно те, что
+    # отдают 200 (`mix_page`).
     available = {track_key(t.performer, t.title) for t in tracks if t.id is not None}
     for mix in ALL_MIXES:
         if not available.isdisjoint(mix.keys):
             entries.append(
                 _url_entry(f"{site}{mix_path(mix.key)}", priority="0.8", changefreq="daily")
             )
-    for name, _count in await music.performers(_SITEMAP_ARTISTS):
+    performers = await music.performers(_SITEMAP_ARTISTS)
+    entries.append(
+        _url_entry(f"{site}{ARTISTS_PATH}", priority="0.7", changefreq="weekly", lastmod=lastmod)
+    )
+    entries += _pagination_entries(
+        f"{site}{ARTISTS_PATH}", len(performers), lastmod, ARTISTS_PAGE_SIZE
+    )
+    public = await playlists.list_public(_SITEMAP_PLAYLISTS)
+    if public:  # пустой список плейлистов отдаётся под noindex — в карту его не кладём
+        entries.append(_url_entry(f"{site}{PLAYLISTS_PATH}", priority="0.6", changefreq="weekly"))
+        entries += _pagination_entries(
+            f"{site}{PLAYLISTS_PATH}", len(public), None, PLAYLISTS_PAGE_SIZE
+        )
+    for name, _count in performers:
         entries.append(
             _url_entry(f"{site}{artist_path(name)}", priority="0.8", changefreq="weekly")
         )
-    for playlist in await playlists.list_public(_SITEMAP_PLAYLISTS):
+    for playlist in public:
         entries.append(
             _url_entry(
                 f"{site}{playlist_path(playlist.share_code)}", priority="0.6", changefreq="weekly"
@@ -690,13 +711,15 @@ async def _music_entries(
     return entries
 
 
-def _pagination_entries(loc: str, total: int, lastmod: str | None) -> list[str]:
+def _pagination_entries(
+    loc: str, total: int, lastmod: str | None, size: int = SEO_PAGE_SIZE
+) -> list[str]:
     """Строки карты для страниц 2..N хаба. Первая уже перечислена по чистому URL.
 
     `loc` — абсолютный адрес хаба: правило «как выглядит URL страницы N» одно на карту
     и на сами страницы, поэтому URL строит та же `Pagination`, а не конкатенация здесь.
     """
-    pages = page_count(total, SEO_PAGE_SIZE)
+    pages = page_count(total, size)
     pager = Pagination(path=loc, page=1, pages=pages)
     return [
         # Приоритет ниже, чем у первой страницы хаба: это тот же раздел, но глубже.

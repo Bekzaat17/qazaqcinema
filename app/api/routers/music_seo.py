@@ -16,17 +16,25 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from app.application.services.music_catalog_service import MusicCatalogService
+from app.api.paging import page_gate
+from app.application.services.music_catalog_service import CollectionView, MusicCatalogService
 from app.application.services.playlist_service import PlaylistService
 from app.config.music import ALL_MIXES
 from app.config.settings import AppConfig
 from app.domain.music.playlist import Playlist
 from app.domain.music.seo import (
+    ARTISTS_PAGE_SIZE,
+    ARTISTS_PATH,
+    MIXES_PATH,
     MUSIC_PATH,
+    PLAYLISTS_PAGE_SIZE,
+    PLAYLISTS_PATH,
+    SONGS_PAGE_SIZE,
+    SONGS_PATH,
     artist_description,
     artist_key_from_slug,
     artist_path,
@@ -44,6 +52,7 @@ from app.domain.music.seo import (
     track_title_tag,
 )
 from app.domain.music.track import Track, track_key
+from app.domain.seo.pagination import Pagination, paginate
 
 _TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
 _INDEX_SHELF = 30
@@ -71,10 +80,55 @@ class _TrackView:
 
 
 @dataclass(frozen=True, slots=True)
+class _Tile:
+    """Плитка подборки: как обложка плейлиста в Mini App, только ссылкой."""
+
+    title: str
+    subtitle: str
+    path: str
+    gradient: str
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
 class _Block:
     title: str
     tracks: list[_TrackView]
     links: list[tuple[str, str]]
+    tiles: tuple[_Tile, ...] = ()
+    # «Барлығы →»: блок на главной — витрина, полный список живёт на своей странице.
+    more: tuple[str, str] | None = None
+
+
+# Разделы музыки — строка навигации под шапкой на каждой списочной странице. Это и путь
+# человеку, и перелинковка для краулера: с любой страницы раздела видны все списки.
+_SECTIONS: tuple[tuple[str, str, str], ...] = (
+    ("home", "Басты", MUSIC_PATH),
+    ("songs", "Барлық әндер", SONGS_PATH),
+    ("mixes", "Жанрлар", MIXES_PATH),
+    ("artists", "Орындаушылар", ARTISTS_PATH),
+    ("playlists", "Плейлистер", PLAYLISTS_PATH),
+)
+_MUSIC_GRADIENT = "linear-gradient(135deg, #7c3aed, #f472b6)"
+_TITLE_MAX = 70
+
+
+def _tile(view: CollectionView) -> _Tile:
+    c = view.collection
+    return _Tile(c.title, c.subtitle, mix_path(c.key), cover_gradient(c.title),
+                 len(view.tracks))
+
+
+def _nav(active: str) -> list[tuple[str, str, bool]]:
+    return [(label, path, key == active) for key, label, path in _SECTIONS]
+
+
+def _pager(path: str, page: int, total: int, size: int) -> Pagination:
+    """Пагинация среза; страница за последней — 404 (пустых не отдаём)."""
+    pager = paginate(path=path, page=page, total=total, size=size)
+    if page > pager.pages:
+        raise HTTPException(status_code=404, detail="page out of range")
+    return pager
 
 
 def _view(track: Track) -> _TrackView:
@@ -133,6 +187,71 @@ def _base_context(request: Request, config: AppConfig) -> dict[str, object]:
     }
 
 
+def _list_page(
+    request: Request,
+    config: AppConfig,
+    meta: dict[str, object],
+    blocks: list[_Block],
+    *,
+    pager: Pagination | None = None,
+    cache: bool = True,
+) -> Response:
+    """Отрисовать `music_list.html`: пустые блоки выкидываем здесь, а не в каждом роутере."""
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "music_list.html",
+        {
+            **_base_context(request, config),
+            "meta": meta,
+            "blocks": [b for b in blocks if b.tracks or b.links or b.tiles],
+            "pager": pager,
+        },
+        headers=_CACHE if cache else None,
+    )
+
+
+def _list_meta(
+    config: AppConfig,
+    *,
+    title: str,
+    description: str,
+    path: str,
+    heading: str,
+    subtitle: str,
+    crumbs: list[tuple[str, str | None]],
+    jsonld: Mapping[str, object],
+    nav: str,
+    pager: Pagination | None = None,
+    robots: str | None = None,
+    gradient: str = _MUSIC_GRADIENT,
+    initials_: str = "♪",
+) -> dict[str, object]:
+    """Мета списочной страницы. Номер страницы входит в title и canonical: страница 2+
+    канонична сама себе (иначе её песни выпали бы из индекса) — правило `pagination`."""
+    suffix = pager.title_suffix if pager else ""
+    tail = f"{suffix} | QazaqMusic"
+    canonical = f"{_site(config)}{path}{pager.canonical_suffix if pager else ''}"
+    meta: dict[str, object] = {
+        # Режем саму фразу, а не хвост: номер страницы обязан уцелеть, иначе у всех
+        # страниц списка один заголовок — дубли.
+        "title": f"{title[: _TITLE_MAX - len(tail)]}{tail}",
+        "description": f"{description}{suffix}"[:160],
+        "canonical": canonical,
+        "og_type": "website",
+        "heading": f"{heading}{suffix}",
+        "subtitle": subtitle,
+        "telegram_url": f"https://t.me/{_bot(config)}?start=seo-music",
+        "gradient": gradient,
+        "initials": initials_,
+        "crumbs": crumbs,
+        "jsonld": _script(jsonld),
+        "nav": _nav(nav),
+    }
+    if robots:
+        meta["robots"] = robots
+    return meta
+
+
 @router.get(MUSIC_PATH, response_class=HTMLResponse)
 async def music_index(
     request: Request,
@@ -151,25 +270,22 @@ async def music_index(
     )[:160]
     mixes = await music.mixes(ALL_MIXES)
     blocks = [
-        _Block(
-            "Дайын плейлистер",
-            [],
-            [
-                (f"{v.collection.title} · {len(v.tracks)} ән", mix_path(v.collection.key))
-                for v in mixes if v.tracks
-            ],
-        ),
+        _Block("Жанрлар мен подборкалар", [], [], tuple(_tile(v) for v in mixes if v.tracks),
+               ("Барлық жанрлар", MIXES_PATH)),
         _Block("Танымал әндер", _views(home.popular[:_INDEX_SHELF]), []),
-        _Block("Жаңа қосылған", _views(home.recent[:_INDEX_SHELF]), []),
+        _Block("Жаңа қосылған", _views(home.recent[:_INDEX_SHELF]), [],
+               more=("Барлық әндер", SONGS_PATH)),
         _Block(
             "Орындаушылар",
             [],
             [(f"{name} · {count}", artist_path(name)) for name, count in performers],
+            more=("Барлық орындаушылар", ARTISTS_PATH),
         ),
         _Block(
             "Тыңдаушылардың плейлистері",
             [],
             [(f"{p.title} · {p.track_count} ән", playlist_path(p.share_code)) for p in public],
+            more=("Барлық плейлистер", PLAYLISTS_PATH),
         ),
     ]
     jsonld = {
@@ -180,29 +296,185 @@ async def music_index(
         "description": description,
         "hasPart": [_recording(site, t) for t in home.popular[:_INDEX_SHELF] if t.id is not None],
     }
-    meta = {
-        "title": "Қазақша әндер тыңдау — казахские песни слушать | QazaqMusic",
-        "description": description,
-        "canonical": f"{site}{MUSIC_PATH}",
-        "og_type": "website",
-        "heading": heading,
-        "subtitle": "Әнді басыңыз — ол Telegram-да ойнайды. Жоқ әнді ботқа жіберіп, бәріне ашыңыз.",
-        "telegram_url": f"https://t.me/{_bot(config)}?start=seo-music",
-        "gradient": "linear-gradient(135deg, #7c3aed, #f472b6)",
-        "initials": "♪",
-        "crumbs": [("Музыка", None)],
-        "jsonld": _script(jsonld),
-    }
-    return _TEMPLATES.TemplateResponse(
-        request,
-        "music_list.html",
-        {
-            **_base_context(request, config),
-            "meta": meta,
-            "blocks": [b for b in blocks if b.tracks or b.links],
-        },
-        headers=_CACHE,
+    meta = _list_meta(
+        config,
+        title="Қазақша әндер тыңдау — казахские песни слушать",
+        description=description,
+        path=MUSIC_PATH,
+        heading=heading,
+        subtitle="Әнді басыңыз — ол Telegram-да ойнайды. Жоқ әнді ботқа жіберіп, бәріне ашыңыз.",
+        crumbs=[("Музыка", None)],
+        jsonld=jsonld,
+        nav="home",
     )
+    return _list_page(request, config, meta, blocks)
+
+
+@router.get(SONGS_PATH, response_class=HTMLResponse)
+async def songs_page(
+    request: Request,
+    music: FromDishka[MusicCatalogService],
+    config: FromDishka[AppConfig],
+    page: int = Query(1),
+) -> Response:
+    """Весь каталог песен постранично — по нему краулер доходит до каждого трека."""
+    if (redirect := page_gate(request, SONGS_PATH, page)) is not None:
+        return redirect
+    found = await music.songs_page(page, SONGS_PAGE_SIZE)
+    pager = _pager(SONGS_PATH, page, found.total, SONGS_PAGE_SIZE)
+    site = _site(config)
+    jsonld = {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        "name": "Барлық әндер",
+        "url": f"{site}{SONGS_PATH}{pager.canonical_suffix}",
+        "hasPart": [_recording(site, t) for t in found.items if t.id is not None],
+    }
+    meta = _list_meta(
+        config,
+        title="Барлық әндер — қазақша әндер тізімі, слушать",
+        description=(
+            f"QazaqMusic каталогындағы {found.total} ән: қазақша, орысша және шетелдік. "
+            "Telegram-да тегін тыңдаңыз. Все песни слушать онлайн."
+        ),
+        path=SONGS_PATH,
+        heading="Барлық әндер",
+        subtitle=f"{found.total} ән · жаңа қосылғандары жоғарыда",
+        crumbs=[("Музыка", MUSIC_PATH), ("Барлық әндер", None)],
+        jsonld=jsonld,
+        nav="songs",
+        pager=pager,
+    )
+    return _list_page(request, config, meta, [_Block("Әндер", _views(found.items), [])],
+                      pager=pager)
+
+
+@router.get(MIXES_PATH, response_class=HTMLResponse)
+async def mixes_page(
+    request: Request,
+    music: FromDishka[MusicCatalogService],
+    config: FromDishka[AppConfig],
+) -> Response:
+    """Все жанры и подборки плитками. Пустые (ни одной песни в каталоге) не показываем —
+    их страница всё равно отдаёт 404."""
+    views = [v for v in await music.mixes(ALL_MIXES) if v.tracks]
+    site = _site(config)
+    jsonld = {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        "name": "Жанрлар мен подборкалар",
+        "url": f"{site}{MIXES_PATH}",
+        "hasPart": [
+            {"@type": "MusicPlaylist", "name": v.collection.title,
+             "url": f"{site}{mix_path(v.collection.key)}", "numTracks": len(v.tracks)}
+            for v in views
+        ],
+    }
+    meta = _list_meta(
+        config,
+        title="Музыка жанрлары: рэп, поп, той әндері, K-Pop",
+        description=(
+            "Жанр мен көңіл-күй бойынша дайын плейлистер: қазақ хиттері, рэп, хип-хоп, той "
+            "әндері, махаббат туралы, K-Pop, Қазақстан чарттары. Музыка по жанрам в Telegram."
+        ),
+        path=MIXES_PATH,
+        heading="Жанрлар мен подборкалар",
+        subtitle=f"{len(views)} дайын плейлист · каталогтан өзі жиналады",
+        crumbs=[("Музыка", MUSIC_PATH), ("Жанрлар", None)],
+        jsonld=jsonld,
+        nav="mixes",
+    )
+    blocks = [_Block("Подборкалар", [], [], tuple(_tile(v) for v in views))]
+    return _list_page(request, config, meta, blocks)
+
+
+@router.get(ARTISTS_PATH, response_class=HTMLResponse)
+async def artists_page(
+    request: Request,
+    music: FromDishka[MusicCatalogService],
+    config: FromDishka[AppConfig],
+    page: int = Query(1),
+) -> Response:
+    if (redirect := page_gate(request, ARTISTS_PATH, page)) is not None:
+        return redirect
+    found = await music.performers_page(page, ARTISTS_PAGE_SIZE)
+    pager = _pager(ARTISTS_PATH, page, found.total, ARTISTS_PAGE_SIZE)
+    site = _site(config)
+    jsonld = {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        "name": "Орындаушылар",
+        "url": f"{site}{ARTISTS_PATH}{pager.canonical_suffix}",
+        "hasPart": [
+            {"@type": "MusicGroup", "name": name, "url": f"{site}{artist_path(name)}"}
+            for name, _count in found.items
+        ],
+    }
+    meta = _list_meta(
+        config,
+        title="Орындаушылар — қазақ әншілері мен шетелдік жұлдыздар",
+        description=(
+            f"QazaqMusic-тегі {found.total} орындаушы: әр әншінің барлық әндері бір бетте. "
+            "Исполнители — все песни слушать в Telegram."
+        ),
+        path=ARTISTS_PATH,
+        heading="Орындаушылар",
+        subtitle=f"{found.total} орындаушы · ән саны бойынша",
+        crumbs=[("Музыка", MUSIC_PATH), ("Орындаушылар", None)],
+        jsonld=jsonld,
+        nav="artists",
+        pager=pager,
+    )
+    links = [(f"{name} · {count}", artist_path(name)) for name, count in found.items]
+    return _list_page(request, config, meta, [_Block("Орындаушылар", [], links)], pager=pager)
+
+
+@router.get(PLAYLISTS_PATH, response_class=HTMLResponse)
+async def playlists_page(
+    request: Request,
+    playlists: FromDishka[PlaylistService],
+    config: FromDishka[AppConfig],
+    page: int = Query(1),
+) -> Response:
+    """Открытые всем плейлисты слушателей. Пока их нет — страница живёт, но под `noindex`:
+    пустой список — тонкая страница, а ссылка на неё из навигации должна вести не в 404."""
+    if (redirect := page_gate(request, PLAYLISTS_PATH, page)) is not None:
+        return redirect
+    found = await playlists.public_page(page, PLAYLISTS_PAGE_SIZE)
+    pager = _pager(PLAYLISTS_PATH, page, found.total, PLAYLISTS_PAGE_SIZE)
+    site = _site(config)
+    jsonld = {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        "name": "Тыңдаушылардың плейлистері",
+        "url": f"{site}{PLAYLISTS_PATH}{pager.canonical_suffix}",
+        "hasPart": [
+            {"@type": "MusicPlaylist", "name": p.title, "numTracks": p.track_count,
+             "url": f"{site}{playlist_path(p.share_code)}"}
+            for p in found.items
+        ],
+    }
+    meta = _list_meta(
+        config,
+        title="Тыңдаушылардың плейлистері — плейлисты слушать",
+        description=(
+            "Тыңдаушылар жинап, бәріне ашқан плейлистер: той, жол, жаттығу, көңіл-күй. "
+            "Telegram-да тегін тыңдаңыз. Плейлисты слушать онлайн."
+        ),
+        path=PLAYLISTS_PATH,
+        heading="Тыңдаушылардың плейлистері",
+        subtitle=f"{found.total} плейлист" if found.total else "Әзірге ешкім бөліспеді",
+        crumbs=[("Музыка", MUSIC_PATH), ("Плейлистер", None)],
+        jsonld=jsonld,
+        nav="playlists",
+        pager=pager,
+        robots=None if found.total else "noindex, follow",
+    )
+    meta["empty_hint"] = (
+        "Ботта плейлист жинап, «Бәріне көрсету» батырмасын басыңыз — ол осы бетте шығады."
+    )
+    links = [(f"{p.title} · {p.track_count} ән", playlist_path(p.share_code)) for p in found.items]
+    return _list_page(request, config, meta, [_Block("Плейлистер", [], links)], pager=pager)
 
 
 @router.get(f"{MUSIC_PATH}/mix/{{key}}", response_class=HTMLResponse)
@@ -237,6 +509,7 @@ async def mix_page(
         "telegram_url": f"https://t.me/{_bot(config)}?start=seo-t_{tracks[0].id}",
         "cta": "Бірінші әнді тыңдау",
         "crumbs": [("Музыка", MUSIC_PATH), (mix.title, None)],
+        "nav": _nav("mixes"),
         "jsonld": _script({
             "@context": "https://schema.org", "@type": "MusicPlaylist",
             "name": mix.title, "url": canonical, "description": description,
@@ -284,7 +557,8 @@ async def artist_page(
         "telegram_url": f"https://t.me/{_bot(config)}?start=seo-music",
         "gradient": cover_gradient(page.name),
         "initials": initials(page.name),
-        "crumbs": [("Музыка", MUSIC_PATH), (page.name, None)],
+        "crumbs": [("Музыка", MUSIC_PATH), ("Орындаушылар", ARTISTS_PATH), (page.name, None)],
+        "nav": _nav("artists"),
         "jsonld": _script(jsonld),
     }
     blocks = [_Block("Әндері", _views(page.tracks), [])]
@@ -335,7 +609,8 @@ async def playlist_page(
         "telegram_url": f"https://t.me/{_bot(config)}?start=seo-pl_{playlist.share_code}",
         "gradient": cover_gradient(playlist.title),
         "initials": "♪",
-        "crumbs": [("Музыка", MUSIC_PATH), (playlist.title, None)],
+        "crumbs": [("Музыка", MUSIC_PATH), ("Плейлистер", PLAYLISTS_PATH), (playlist.title, None)],
+        "nav": _nav("playlists"),
         "jsonld": _script(jsonld),
     }
     blocks = [_Block("Әндер", _views(view.tracks), [])]

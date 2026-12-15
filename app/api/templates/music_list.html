@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% from "_music.html" import breadcrumbs, music_style, track_row %}
 
-{# Одна страница для списков: главная музыки, исполнитель и публичный плейлист —
-   различаются только текстами и набором блоков, которые приходят из роутера. #}
+{# Одна страница для списков: главная музыки, все песни, жанры, исполнители, плейлисты и
+   поиск — различаются только текстами, набором блоков и листалкой из роутера. #}
 
 {% block title %}{{ meta.title }}{% endblock %}
 {% block description %}{{ meta.description }}{% endblock %}
@@ -26,6 +26,13 @@
         {% endfor %}
       </nav>
 
+      {% if meta.nav %}
+      {# Разделы музыки — обычные ссылки: и путь человеку, и перелинковка для краулера. #}
+      <nav class="catrow mnav" aria-label="Музыка бөлімдері">
+        {% for n in meta.nav %}<a class="chip{% if n[2] %} on{% endif %}" href="{{ n[1] }}"{% if n[2] %} aria-current="page"{% endif %}>{{ n[0] }}</a>{% endfor %}
+      </nav>
+      {% endif %}
+
       <header class="mhero">
         <div class="mart" style="background: {{ meta.gradient }}">{{ meta.initials }}</div>
         <div>
@@ -38,7 +45,21 @@
 
       {% for block in blocks %}
       <section class="msec">
-        <h2 class="blockh">{{ block.title }}</h2>
+        <div class="mhead">
+          <h2 class="blockh">{{ block.title }}</h2>
+          {% if block.more %}<a class="mmore" href="{{ block.more[1] }}">{{ block.more[0] }} →</a>{% endif %}
+        </div>
+        {% if block.tiles %}
+        <div class="tiles">
+          {% for t in block.tiles %}
+          <a class="tile" href="{{ t.path }}">
+            <i style="background: {{ t.gradient }}">♪</i>
+            <b>{{ t.title }}</b>
+            <small>{{ t.subtitle }} · {{ t.count }} ән</small>
+          </a>
+          {% endfor %}
+        </div>
+        {% endif %}
         {% if block.tracks %}
         <div class="tracks">{% for t in block.tracks %}{{ track_row(t) }}{% endfor %}</div>
         {% endif %}
@@ -49,6 +70,8 @@
         {% endif %}
       </section>
       {% endfor %}
+
+      {% include "_pager.html" %}
 
       {% if not blocks %}
       <div class="empty">

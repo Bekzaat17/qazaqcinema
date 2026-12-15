@@ -8,6 +8,14 @@ from app.domain.music.chart import ChartEntry, WeeklyChart, has_content, render_
 from app.domain.music.links import MusicLink, parse_music_link
 from app.domain.music.playlist import DEFAULT_TITLE, TITLE_MAX, new_share_code, playlist_title
 from app.domain.music.search import fold, words
+from app.domain.music.seo import (
+    ARTISTS_PATH,
+    MIXES_PATH,
+    PLAYLISTS_PATH,
+    SONGS_PATH,
+    mix_path,
+    track_id_from_slug,
+)
 from app.domain.music.track import (
     UNKNOWN_PERFORMER,
     AudioUpload,
@@ -131,3 +139,9 @@ def test_seo_paths_are_stable_and_reversible() -> None:
     assert iso_duration(214) == "PT3M34S" and clock(214) == "3:34"
     # Цвет плитки совпадает с Mini App (тот же 32-битный хэш, что в format.ts).
     assert cover_gradient("Ninety One") == cover_gradient("Ninety One")
+
+
+def test_music_list_paths_never_look_like_a_track() -> None:
+    # `/music/<id>-<slug>` — трек; страница списка с цифрой в начале ушла бы в него.
+    for path in (SONGS_PATH, ARTISTS_PATH, PLAYLISTS_PATH, MIXES_PATH, mix_path("rap")):
+        assert track_id_from_slug(path.rsplit("/", 1)[1]) is None

@@ -264,3 +264,42 @@ async def test_mix_selects_one_visible_version(session: AsyncSession) -> None:
     assert (await tracks.by_keys([key]))[key].id == first.id
     await tracks.hide(first.id)
     assert not await tracks.by_keys([key])
+
+
+async def test_public_playlists_page_by_offset_and_count_only_listed(
+    session: AsyncSession,
+) -> None:
+    tracks, playlists = PgTrackRepository(session), PgPlaylistRepository(session)
+    track = await tracks.add(_track("pp1"))
+    assert track.id is not None
+    listed = []
+    for index, code in enumerate(("pga11111", "pgb22222", "pgc33333", "pgd44444")):
+        playlist = await playlists.create(
+            Playlist(owner_id=index, title=code, share_code=code, created_at=_NOW)
+        )
+        assert playlist.id is not None
+        await playlists.set_public(playlist.id, True, _NOW)
+        if index < 3:  # последний пустой — в список и счётчик не идёт
+            await playlists.add_tracks(playlist.id, [track.id], _NOW, 10)
+            listed.append(playlist.id)
+    assert await playlists.count_public() == 3
+    first = [p.id for p in await playlists.list_public(2)]
+    rest = [p.id for p in await playlists.list_public(2, 2)]
+    assert len(first) == 2 and len(rest) == 1
+    assert sorted(first + rest) == sorted(listed)
+
+
+async def test_catalog_counts_skip_hidden_tracks_and_page_performers(
+    session: AsyncSession,
+) -> None:
+    tracks = PgTrackRepository(session)
+    await tracks.add(_track("c1", title="Бір", performer="Ақ"))
+    await tracks.add(_track("c2", title="Екі", performer="Ақ"))
+    await tracks.add(_track("c3", title="Үш", performer="Бал"))
+    hidden = await tracks.add(_track("c4", title="Төрт", performer="Көк"))
+    assert hidden.id is not None
+    await tracks.hide(hidden.id)
+    assert await tracks.count_visible() == 3
+    assert await tracks.count_performers() == 2
+    assert await tracks.performers(1) == [("Ақ", 2)]
+    assert await tracks.performers(1, 1) == [("Бал", 1)]
