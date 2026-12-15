@@ -31,3 +31,39 @@ def test_channel_import(monkeypatch) -> None:
     config.bot.music_import_user_id = 42
     config.bot.music_source_ids = []
     assert channel_upload(post, config) is None
+
+
+async def test_import_reaction(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.bot.handlers.music import IngestOutcome, IngestResult, _confirm_audio, _upload
+
+    react = AsyncMock()
+    answer = AsyncMock()
+    monkeypatch.setattr(Message, "react", react)
+    monkeypatch.setattr(Message, "answer", answer)
+    message = Message.model_validate({
+        "message_id": 1, "date": 1700000000, "chat": {"id": 42, "type": "private"},
+        "from": {"id": 42, "first_name": "A", "is_bot": False},
+        "audio": {"file_id": "a", "file_unique_id": "b", "duration": 210,
+                  "file_name": "qazaqmusic-import.mp3"},
+    })
+    upload = _upload(message)
+    for outcome in [IngestOutcome.ADDED, IngestOutcome.EXISTING]:
+        result = IngestResult(outcome)
+        await _confirm_audio(message, AppConfig(), result, upload, AsyncMock())
+        assert react.await_args.args[0][0].emoji == "👍"
+    assert react.await_count == 2
+    answer.assert_not_awaited()
+    result = IngestResult(IngestOutcome.NOT_MUSIC)
+    await _confirm_audio(message, AppConfig(), result, upload, AsyncMock())
+    answer.assert_awaited_once()
+    upload = _upload(message.model_copy(update={
+        "audio": message.audio.model_copy(update={"file_name": "song.mp3"})
+    }))
+    track = SimpleNamespace(id=1, performer="A", title="B")
+    result = IngestResult(IngestOutcome.ADDED, track)
+    await _confirm_audio(message, AppConfig(), result, upload, AsyncMock())
+    assert answer.await_count == 2
+    assert react.await_count == 2

@@ -81,3 +81,41 @@ async def test_telegram_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     else:
         await music.telegram_download(client, url, path)
         assert path.read_bytes() == b"mp3"
+
+
+async def test_mac_confirmation(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from scripts import music
+
+    client = AsyncMock()
+    chat = Mock()
+    message = SimpleNamespace(id=55)
+    response = asyncio.get_running_loop().create_future()
+    chat.get_response.return_value = response
+    own = SimpleNamespace(reaction=SimpleNamespace(emoticon="👍"), count=1, chosen_order=0)
+    bot = SimpleNamespace(reaction=own.reaction, count=1, chosen_order=None)
+    client.get_messages.side_effect = [
+        SimpleNamespace(reactions=SimpleNamespace(results=[item])) for item in (own, bot)
+    ]
+    with monkeypatch.context() as m:
+        async def poll(*args, **kwargs):
+            await asyncio.sleep(0)
+            return set(), {response}
+
+        m.setattr(asyncio, "wait", poll)
+        await music.wait_for_confirmation(client, music.BOT, chat, message)
+    assert response.cancelled()
+    assert client.get_messages.await_count == 2
+    client.get_messages.assert_awaited_with(music.BOT, ids=55)
+    chat.get_response = AsyncMock(side_effect=[
+        SimpleNamespace(raw_text="Чек №12"), SimpleNamespace(raw_text="Обращение"),
+        SimpleNamespace(raw_text="✅ Каталогқа қосылды: A — B"),
+    ])
+    await music.wait_for_confirmation(client, music.BOT, chat, message)
+    assert chat.get_response.await_count == 3
+    chat.get_response = AsyncMock(return_value=SimpleNamespace(raw_text="Бұл аудио тым қысқа"))
+    with pytest.raises(ValueError):
+        await music.wait_for_confirmation(client, music.BOT, chat, message)

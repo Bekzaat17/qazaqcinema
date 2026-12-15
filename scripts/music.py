@@ -73,6 +73,37 @@ async def connect(login=False):
         raise
 
 
+async def _music_reply(chat, message):
+    # В этот же чат приходят чеки и обращения. Не трогаем их и продолжаем ждать.
+    while True:
+        reply = await chat.get_response(message)
+        text = reply.raw_text or ""
+        if text.startswith(("✅ Каталогқа қосылды:", "👌 Бұл ән каталогта бар")):
+            return reply
+        if text.startswith(("Бүгінге жеткілікті", "Бұл ән каталогтан", "Бұл аудио тым қысқа")):
+            raise ValueError(f"Бот не подтвердил приём. Проверьте чат @{BOT}")
+
+
+async def wait_for_confirmation(client, bot, chat, message):
+    """Ждём реакцию на конкретный файл или ответ предыдущей версии бота."""
+    response = asyncio.create_task(_music_reply(chat, message))
+    try:
+        while True:
+            done, _ = await asyncio.wait({response}, timeout=3)
+            if done:
+                return response.result()
+            current = await client.get_messages(bot, ids=message.id)
+            if current and current.reactions and any(
+                getattr(item.reaction, "emoticon", None) == "👍"
+                and item.count > int(item.chosen_order is not None)
+                for item in current.reactions.results
+            ):
+                return None
+    finally:
+        response.cancel()
+        await asyncio.gather(response, return_exceptions=True)
+
+
 async def send_audio(client, bot, path, track, seconds):
     from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeFilename
 
@@ -81,13 +112,10 @@ async def send_audio(client, bot, path, track, seconds):
         message = await chat.send_file(
             str(path), silent=True, mime_type="audio/mpeg", attributes=[
                 DocumentAttributeAudio(duration=seconds, performer=artist, title=title),
-                DocumentAttributeFilename("track.mp3"),
+                DocumentAttributeFilename("qazaqmusic-import.mp3"),
             ],
         )
-        reply = await chat.get_response(message)
-        text = reply.raw_text or ""
-        if not text.startswith(("✅ Каталогқа қосылды", "👌 Бұл ән каталогта бар")):
-            raise ValueError(f"Бот не подтвердил приём. Проверьте чат @{BOT}")
+        await asyncio.wait_for(wait_for_confirmation(client, bot, chat, message), 90)
         return message.id
 
 

@@ -19,7 +19,7 @@ from aiogram.enums import ChatType
 from aiogram.filters import Command, CommandObject, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, ReactionTypeEmoji
 from dishka import FromDishka
 from dishka.integrations.aiogram import inject
 
@@ -168,7 +168,21 @@ async def receive_audio(
         await message.answer("Бүгінге жеткілікті 🙂 Ертең жалғастырыңыз.")
         return
     result = await music.ingest(upload, user_id, datetime.now(UTC))
+    await _confirm_audio(message, config, result, upload, lock)
+
+
+async def _confirm_audio(
+    message: Message, config: AppConfig, result: IngestResult, upload: AudioUpload, lock: Lock,
+) -> None:
     album = message.media_group_id is not None
+    # Сигнал для импортёра на Mac. Обычные загрузки сохраняют кнопки под ответом.
+    if (
+        not album
+        and upload.file_name == "qazaqmusic-import.mp3"
+        and result.outcome in (IngestOutcome.ADDED, IngestOutcome.EXISTING)
+    ):
+        await message.react([ReactionTypeEmoji(emoji="👍")])
+        return
     if album and not await lock.acquire(
         f"music_album:{message.media_group_id}", _ALBUM_WINDOW_SECONDS
     ):
