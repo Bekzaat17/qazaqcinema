@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_music.html" import music_style, track_row %}
+{% from "_music.html" import breadcrumbs, music_style, track_row %}
 
 {% block title %}{{ meta.title }}{% endblock %}
 {% block description %}{{ meta.description }}{% endblock %}
@@ -12,6 +12,7 @@
     <meta property="og:title" content="{{ track.performer }} — {{ track.title }}" />
     <meta property="og:description" content="{{ meta.description }}" />
     <script type="application/ld+json">{{ meta.jsonld | safe }}</script>
+    {{ breadcrumbs(site_url, [("Музыка", "/music"), (track.performer, track.artist_path), (track.title, none)]) }}
     {{ music_style() }}
 {% endblock %}
 
@@ -36,6 +37,15 @@
           <p class="mnote">Ән бот чатына келеді — экран сөніп тұрса да ойнайды. Тегін.</p>
         </div>
       </article>
+
+      {% if related_mixes %}
+      <section class="msec">
+        <h2 class="blockh">Осы ән бар жинақтар</h2>
+        <div class="artists">
+          {% for title, path in related_mixes %}<a class="chip" href="{{ path }}">{{ title }}</a>{% endfor %}
+        </div>
+      </section>
+      {% endif %}
 
       {% if by_artist %}
       <section class="msec">

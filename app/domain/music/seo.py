@@ -53,6 +53,10 @@ def artist_key_from_slug(slug: str) -> str:
     return fold(slug.replace("-", " "))
 
 
+def mix_path(key: str) -> str:
+    return f"{MUSIC_PATH}/mix/{key}"
+
+
 def playlist_path(share_code: str) -> str:
     return f"{PLAYLIST_PREFIX}{share_code}"
 

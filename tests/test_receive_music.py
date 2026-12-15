@@ -29,28 +29,55 @@ def test_receive(tmp_path: Path, fault: str) -> None:
 
 def test_mac_transfer_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import sys
+    from unittest.mock import AsyncMock
 
     from scripts import music
 
     monkeypatch.setattr(music, "HOME", tmp_path)
     monkeypatch.setattr(sys, "argv", ["music.py", "publish"])
     (tmp_path / "config.json").write_text(
-        '{"ssh":"test","project":"/srv/test","hosts":["media.example"]}'
+        '{"hosts":["media.example"]}'
     )
     (tmp_path / "sources.csv").write_text(
         "file,url,rights\n0001.mp3,https://media.example/song.mp3,test\n"
     )
-    sent = []
-
-    def remote(config, payload=None):
-        if payload:
-            path, _, _ = receive(BytesIO(payload), Path("content/kz1000.csv"), tmp_path)
-            sent.append(path.read_bytes())
-
-    monkeypatch.setattr(music, "remote", remote)
+    client = AsyncMock()
+    send = AsyncMock(return_value=55)
+    monkeypatch.setattr(music, "connect", AsyncMock(return_value=(client, music.BOT)))
+    monkeypatch.setattr(music, "send_audio", send)
     monkeypatch.setattr(music, "download", lambda url, dest: dest.write_bytes(b"audio"))
-    monkeypatch.setattr(music, "validate", lambda path: None)
+    monkeypatch.setattr(music, "validate", lambda path: 180)
     monkeypatch.setattr(music.os, "umask", lambda mask: None)
     music.main()
     music.main()
-    assert sent == [b"audio"]
+    send.assert_awaited_once()
+    assert send.await_args.args[1] == "qazaqcinema_bot"
+    assert send.await_args.args[2].read_bytes() == b"audio"
+    assert send.await_args.args[3] == ["Icegergert & A-THIS 52", "Не виновен"]
+    assert next(tmp_path.glob("*.sent")).read_text() == "55"
+    assert client.disconnect.await_count == 2
+
+
+@pytest.mark.parametrize("protected", [True, False])
+async def test_telegram_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protected) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from scripts import music
+
+    client = AsyncMock()
+    client.get_entity.return_value = SimpleNamespace(broadcast=True, noforwards=False)
+    client.get_messages.return_value = SimpleNamespace(
+        noforwards=protected, audio=SimpleNamespace(mime_type="audio/mpeg", size=3)
+    )
+    client.download_media.side_effect = lambda post, file: file.write(b"mp3")
+    monkeypatch.setattr(music, "validate", lambda path: 100)
+    path = tmp_path / "test.mp3"
+    url = "https://t.me/example/1"
+    if protected:
+        with pytest.raises(ValueError):
+            await music.telegram_download(client, url, path)
+        client.download_media.assert_not_awaited()
+    else:
+        await music.telegram_download(client, url, path)
+        assert path.read_bytes() == b"mp3"

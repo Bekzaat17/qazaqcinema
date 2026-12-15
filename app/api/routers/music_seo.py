@@ -23,6 +23,7 @@ from fastapi.templating import Jinja2Templates
 from app.application.services.music_catalog_service import MusicCatalogService
 from app.application.services.playlist_service import PlaylistService
 from app.config.settings import AppConfig
+from app.domain.music.collections import MIXES
 from app.domain.music.playlist import Playlist
 from app.domain.music.seo import (
     MUSIC_PATH,
@@ -35,13 +36,14 @@ from app.domain.music.seo import (
     cover_gradient,
     initials,
     iso_duration,
+    mix_path,
     playlist_path,
     track_description,
     track_id_from_slug,
     track_path,
     track_title_tag,
 )
-from app.domain.music.track import Track
+from app.domain.music.track import Track, track_key
 
 _TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
 _INDEX_SHELF = 30
@@ -147,7 +149,16 @@ async def music_index(
         "Қазақша және әлемдік әндер: тыңдаушылар өздері толтыратын каталог. Telegram-да тегін "
         "тыңдаңыз, плейлист жинаңыз. Казахские песни слушать онлайн бесплатно в Telegram."
     )[:160]
+    mixes = await music.mixes(MIXES)
     blocks = [
+        _Block(
+            "Дайын плейлистер",
+            [],
+            [
+                (f"{v.collection.title} · {len(v.tracks)} ән", mix_path(v.collection.key))
+                for v in mixes if v.tracks
+            ],
+        ),
         _Block("Танымал әндер", _views(home.popular[:_INDEX_SHELF]), []),
         _Block("Жаңа қосылған", _views(home.recent[:_INDEX_SHELF]), []),
         _Block(
@@ -190,6 +201,53 @@ async def music_index(
             "meta": meta,
             "blocks": [b for b in blocks if b.tracks or b.links],
         },
+        headers=_CACHE,
+    )
+
+
+@router.get(f"{MUSIC_PATH}/mix/{{key}}", response_class=HTMLResponse)
+async def mix_page(
+    key: str,
+    request: Request,
+    music: FromDishka[MusicCatalogService],
+    config: FromDishka[AppConfig],
+) -> Response:
+    mix = next((item for item in MIXES if item.key == key), None)
+    if mix is None:
+        raise HTTPException(status_code=404, detail="mix not found")
+    tracks = (await music.mixes((mix,)))[0].tracks
+    if not tracks:
+        raise HTTPException(status_code=404, detail="mix empty")
+    site = _site(config)
+    canonical = site + mix_path(key)
+    names = ", ".join(list(dict.fromkeys(t.performer for t in tracks))[:4])
+    description = (
+        f"{mix.title} — {mix.subtitle}. {names}. "
+        f"Telegram-да тегін тыңдаңыз. Слушать плейлист в Telegram."
+    )[:160]
+    meta = {
+        "title": f"{mix.title} — {mix.subtitle} | QazaqMusic",
+        "description": description,
+        "heading": mix.title,
+        "subtitle": f"{mix.subtitle} · {len(tracks)} ән",
+        "canonical": canonical,
+        "og_type": "music.playlist",
+        "gradient": cover_gradient(mix.title),
+        "initials": initials(mix.title),
+        "telegram_url": f"https://t.me/{_bot(config)}?start=seo-t_{tracks[0].id}",
+        "cta": "Бірінші әнді тыңдау",
+        "crumbs": [("Музыка", MUSIC_PATH), (mix.title, None)],
+        "jsonld": _script({
+            "@context": "https://schema.org", "@type": "MusicPlaylist",
+            "name": mix.title, "url": canonical, "description": description,
+            "numTracks": len(tracks), "track": [_recording(site, t) for t in tracks],
+        }),
+    }
+    links = [(name, artist_path(name)) for name in dict.fromkeys(t.performer for t in tracks)]
+    blocks = [_Block("Әндер", _views(tracks), []), _Block("Орындаушылар", [], links)]
+    return _TEMPLATES.TemplateResponse(
+        request, "music_list.html",
+        {**_base_context(request, config), "meta": meta, "blocks": blocks},
         headers=_CACHE,
     )
 
@@ -245,7 +303,9 @@ async def playlist_page(
     playlists: FromDishka[PlaylistService],
     config: FromDishka[AppConfig],
 ) -> Response:
-    view = await playlists.shared(code[:16])
+    if len(code) > 16:
+        raise HTTPException(status_code=404, detail="playlist not found")
+    view = await playlists.shared(code)
     # Индексируем только открытые всем: ссылка «для друга» — не публикация.
     if view is None or not view.playlist.is_public or not view.tracks:
         raise HTTPException(status_code=404, detail="playlist not found")
@@ -294,7 +354,7 @@ async def search_page(
     config: FromDishka[AppConfig],
     q: str = "",
 ) -> Response:
-    """Поиск песен из шапки. `noindex, follow` и `Disallow` в robots: страницы результатов
+    """Поиск песен из шапки. `noindex, follow` доступен краулеру: страницы результатов
     Google индексировать не советует, а ссылки с них на треки пусть обходит.
 
     Ищет тем же ключом, что Mini App: «кайрат», «Qairat» и «Қайрат» — одно и то же.
@@ -362,6 +422,10 @@ async def track_page(
         "telegram_url": telegram_url,
         "jsonld": _script(jsonld),
     }
+    song_key = track_key(track.performer, track.title)
+    related = [
+        (mix.title, mix_path(mix.key)) for mix in MIXES if song_key in mix.keys
+    ]
     playlists = [
         {"title": p.title, "count": p.track_count, "path": playlist_path(p.share_code)}
         for p in details.playlists
@@ -377,6 +441,7 @@ async def track_page(
             "by_artist": _views(details.by_artist),
             "similar": _views(details.similar),
             "playlists": playlists,
+            "related_mixes": related,
         },
         headers=_CACHE,
     )

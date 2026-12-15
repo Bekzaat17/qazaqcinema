@@ -53,7 +53,9 @@ from app.application.services.seo_service import HubSeo, MovieSeo, SeoBuilder
 from app.config.settings import AppConfig
 from app.domain.catalog.categories import Category, get_category
 from app.domain.entities.movie import Movie
-from app.domain.music.seo import MUSIC_PATH, artist_path, playlist_path, track_path
+from app.domain.music.collections import MIXES
+from app.domain.music.seo import MUSIC_PATH, artist_path, mix_path, playlist_path, track_path
+from app.domain.music.track import track_key
 from app.domain.seo.hubs import (
     COLLECTIONS,
     Hub,
@@ -558,7 +560,6 @@ async def robots(config: FromDishka[AppConfig]) -> PlainTextResponse:
         # Результаты поиска и так под `noindex`; закрыть их и здесь — чтобы краулер не
         # тратил бюджет обхода на бесконечные комбинации запросов.
         "Disallow: /catalog?q=\n"
-        "Disallow: /music/search\n"
         f"Sitemap: {site}/sitemap.xml\n"
     )
     return PlainTextResponse(content=body)
@@ -658,6 +659,12 @@ async def _music_entries(
     entries = [
         _url_entry(f"{site}{MUSIC_PATH}", priority="0.9", changefreq="daily", lastmod=lastmod)
     ]
+    available = {track_key(t.performer, t.title) for t in tracks if t.id is not None}
+    for mix in MIXES:
+        if not available.isdisjoint(mix.keys):
+            entries.append(
+                _url_entry(f"{site}{mix_path(mix.key)}", priority="0.8", changefreq="daily")
+            )
     for name, _count in await music.performers(_SITEMAP_ARTISTS):
         entries.append(
             _url_entry(f"{site}{artist_path(name)}", priority="0.8", changefreq="weekly")

@@ -47,3 +47,16 @@
           <span><b>{{ t.title }}</b><small>{{ t.performer }} · {{ t.clock }}</small></span>
         </a>
 {% endmacro %}
+
+{% macro breadcrumbs(site, crumbs) %}
+  {% if crumbs|length > 1 %}
+    <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[
+      {% for name, path in crumbs %}
+        {"@type":"ListItem","position":{{ loop.index }},"name":{{ name|tojson }}
+        {% if path %},"item":{{ (site ~ path)|tojson }}{% endif %}}{% if not loop.last %},{% endif %}
+      {% endfor %}
+    ]}
+    </script>
+  {% endif %}
+{% endmacro %}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_music.html" import music_style, track_row %}
+{% from "_music.html" import breadcrumbs, music_style, track_row %}
 
 {# Одна страница для списков: главная музыки, исполнитель и публичный плейлист —
    различаются только текстами и набором блоков, которые приходят из роутера. #}
@@ -15,6 +15,7 @@
     <meta property="og:title" content="{{ meta.heading }}" />
     <meta property="og:description" content="{{ meta.description }}" />
     <script type="application/ld+json">{{ meta.jsonld | safe }}</script>
+    {{ breadcrumbs(site_url, meta.crumbs) }}
     {{ music_style() }}
 {% endblock %}
 
@@ -30,7 +31,7 @@
         <div>
           <h1>{{ meta.heading }}</h1>
           <p class="sub">{{ meta.subtitle }}</p>
-          <a class="mcta" href="{{ meta.telegram_url }}" rel="nofollow">▶ Telegram-да тыңдау</a>
+          <a class="mcta" href="{{ meta.telegram_url }}" rel="nofollow">▶ {{ meta.cta | default("Telegram-да тыңдау") }}</a>
           <p class="mnote">Әндер бот чатына келеді — экран сөніп тұрса да ойнайды. Тегін.</p>
         </div>
       </header>

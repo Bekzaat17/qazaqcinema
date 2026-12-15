@@ -25,7 +25,7 @@ from app.application.ports.music import (
 )
 from app.application.ports.repositories import UserEventRepository
 from app.domain.analytics.events import EventKind
-from app.domain.music.collections import COLLECTIONS, Collection, CollectionKind
+from app.domain.music.collections import COLLECTIONS, MIXES, Collection, CollectionKind
 from app.domain.music.playlist import Playlist
 from app.domain.music.search import fold
 from app.domain.music.track import (
@@ -193,7 +193,7 @@ class MusicCatalogService:
             requests=await self._requests.list_open(REQUESTS_SHOWN),
         )
 
-    async def _mixes(self, mixes: list[Collection]) -> list[CollectionView]:
+    async def mixes(self, mixes: tuple[Collection, ...]) -> list[CollectionView]:
         keys = sorted({key for mix in mixes for key in mix.keys})
         found = await self._tracks.by_keys(keys)
         return [
@@ -203,7 +203,7 @@ class MusicCatalogService:
 
     async def collection(self, collection: Collection, now: datetime) -> CollectionView:
         if collection.kind is CollectionKind.CURATED:
-            return (await self._mixes([collection]))[0]
+            return (await self.mixes((collection,)))[0]
         if collection.kind is CollectionKind.WEEK_HITS:
             tracks = await self._tracks.top_tracks(now - _HITS_WINDOW, now, collection.size)
         elif collection.kind is CollectionKind.NEW:
@@ -214,7 +214,7 @@ class MusicCatalogService:
 
     async def collections(self, now: datetime) -> list[CollectionView]:
         """Все готовые подборки; пустые не показываем — «плейлист из нуля песен» как поломка."""
-        views = await self._mixes([c for c in COLLECTIONS if c.kind is CollectionKind.CURATED])
+        views = await self.mixes(MIXES)
         for collection in COLLECTIONS:
             if collection.kind is not CollectionKind.CURATED:
                 views.append(await self.collection(collection, now))

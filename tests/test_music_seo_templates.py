@@ -66,3 +66,44 @@ def test_music_pages_get_music_header_and_song_search() -> None:
     assert 'value="кайрат"' in html and 'content="noindex, follow"' in html
     assert "Бұл ән каталогта әзірге жоқ." in html
     assert 'action="/catalog"' not in html
+
+
+async def test_public_mix_and_sitemap_match_visible_catalog() -> None:
+    import json
+    import re
+    from unittest.mock import AsyncMock
+
+    import pytest
+    from app.api.routers.music_seo import mix_page
+    from app.api.routers.public_seo import _music_entries
+    from app.application.services.music_catalog_service import CollectionView
+    from app.config.settings import AppConfig
+    from app.domain.music.collections import MIXES
+    from fastapi import HTTPException, Request
+
+    request = Request({"type": "http", "method": "GET", "path": "/music/mix/vip_qazaq"})
+    config = AppConfig(public_origin="https://example.org")
+    track = _track(71, "Аэропорт", "Sadraddin")
+    music = AsyncMock()
+    music.all_tracks.return_value = [track]
+    music.performers.return_value = []
+    music.mixes.return_value = [CollectionView(MIXES[0], [track])]
+    playlists = AsyncMock()
+    playlists.list_public.return_value = []
+    xml = "".join(await _music_entries("https://example.org", music, playlists))
+    assert "/music/mix/vip_qazaq" in xml and "/music/mix/rap" not in xml
+    page = await mix_page("vip_qazaq", request, music, config)
+    html = bytes(page.body).decode()
+    assert 'rel="canonical" href="https://example.org/music/mix/vip_qazaq"' in html
+    assert "start=seo-t_71" in html and "/music/71-sadraddin-aeroport" in html
+    data = json.loads(re.search(r'application/ld\+json">(.+?)</script>', html)[1])
+    assert data["@type"] == "MusicPlaylist" and data["numTracks"] == 1
+    assert data["track"][0]["name"] == "Аэропорт"
+    crumbs = json.loads(re.findall(r'application/ld\+json">(.+?)</script>', html, re.S)[1])
+    assert crumbs["@type"] == "BreadcrumbList"
+    assert crumbs["itemListElement"][0]["item"] == "https://example.org/music"
+    assert crumbs["itemListElement"][1]["name"] == "VIP Қазақ"
+    music.mixes.return_value = [CollectionView(MIXES[0], [])]
+    with pytest.raises(HTTPException) as error:
+        await mix_page("vip_qazaq", request, music, config)
+    assert error.value.status_code == 404

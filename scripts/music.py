@@ -1,13 +1,15 @@
-"""Загрузка MP3 на Mac и передача в QazaqMusic через SSH. Python 3.9+."""
+"""Загрузка MP3 на Mac и передача в QazaqMusic через Telegram API. Python 3.9+."""
 
 import argparse
+import asyncio
 import csv
+import fcntl
+import getpass
 import hashlib
 import json
 import logging
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -21,26 +23,72 @@ HOME = ROOT / ".music"
 def init():
     HOME.mkdir(mode=0o700, exist_ok=True)
     for name, template in [
-        ("config.json", '{"ssh":"","project":"","hosts":[]}\n'),
+        ("config.json", '{"hosts":[]}\n'),
         ("sources.csv", "file,url,rights\n"),
     ]:
         if not (HOME / name).exists():
             (HOME / name).write_text(template, encoding="utf-8")
 
 
-def remote(config, payload=None):
-    host, project = config["ssh"], config["project"]
-    if not re.fullmatch(r"[a-zA-Z0-9_][\w.@-]*", host) or not project.startswith("/"):
-        raise ValueError("Заполните ssh и project в .music/config.json")
-    command = (
-        "cd " + shlex.quote(project)
-        + " && ENV_FILE=.env.prod docker compose --env-file .env.prod exec -T bot "
-        + "python -m app.tools.receive_music" + (" --apply" if payload else "")
-    )
-    subprocess.run(
-        ["ssh", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=10",
-         host, command], input=payload or b"", check=True, timeout=420,
-    )
+BOT = "qazaqcinema_bot"
+
+
+def credentials():
+    path = HOME / "telegram.json"
+    if not path.exists():
+        raise ValueError("Сначала запустите scripts/TelegramLogin.command на Mac")
+    return json.loads(path.read_text())
+
+
+async def connect(login=False):
+    from telethon import TelegramClient
+
+    if login:
+        api_id = int((await asyncio.to_thread(input, "Telegram api_id: ")).strip())
+        api_hash = getpass.getpass("Telegram api_hash (скрыт): ").strip()
+        if api_id <= 0 or not re.fullmatch("[a-fA-F0-9]{32}", api_hash):
+            raise ValueError("Проверьте api_id и api_hash")
+        auth = {"api_id": api_id, "api_hash": api_hash}
+    else:
+        auth = credentials()
+    client = TelegramClient(str(HOME / "upload"), **auth, device_model="QazaqMusic Mac")
+    try:
+        await client.connect()
+        if login:
+            await client.start(
+                phone=lambda: getpass.getpass("Номер Telegram с кодом страны: "),
+                code_callback=lambda: getpass.getpass("Код из Telegram: "),
+                password=lambda: getpass.getpass("Пароль двухэтапной проверки: "),
+            )
+        if not await client.is_user_authorized() or (await client.get_me()).bot:
+            raise ValueError("Нужен вход пользователя Telegram")
+        bot = await client.get_entity(BOT)
+        if not bot.bot or bot.username.lower() != BOT:
+            raise ValueError("Не удалось подтвердить получателя")
+        if login:
+            (HOME / "telegram.json").write_text(json.dumps(auth))
+        return client, bot
+    except BaseException:
+        await client.disconnect()
+        raise
+
+
+async def send_audio(client, bot, path, track, seconds):
+    from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeFilename
+
+    artist, title = track
+    async with client.conversation(bot, timeout=90) as chat:
+        message = await chat.send_file(
+            str(path), mime_type="audio/mpeg", attributes=[
+                DocumentAttributeAudio(duration=seconds, performer=artist, title=title),
+                DocumentAttributeFilename("track.mp3"),
+            ],
+        )
+        reply = await chat.get_response(message)
+        text = reply.raw_text or ""
+        if not text.startswith(("✅ Каталогқа қосылды", "👌 Бұл ән каталогта бар")):
+            raise ValueError(f"Бот не подтвердил приём. Проверьте чат @{BOT}")
+        return message.id
 
 
 def validate(path):
@@ -50,6 +98,7 @@ def validate(path):
     duration = re.search(r"estimated duration:\s*([\d.]+)", info)
     if not duration or float(duration[1]) < 10 or "MPG3" not in info:
         raise ValueError("Требуется MP3 длительностью от 10 секунд")
+    return int(float(duration[1]))
 
 
 def download(url, dest):
@@ -73,7 +122,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["status", "check", "download", "publish"])
+    parser.add_argument("action", choices=["status", "login", "check", "download", "publish"])
     parser.add_argument("--limit", type=int, default=1)
     args = parser.parse_args()
     init()
@@ -93,47 +142,87 @@ def main():
                 or url.username is not None or url.port not in (None, 443)):
             raise ValueError(f"Проверьте строку {len(seen) + 2} в sources.csv")
         seen.add(name)
-    logger.info(
-        "Каталог %s, ссылок %s, SSH %s", len(tracks), len(sources),
-        "задан" if config["ssh"] and config["project"] else "не задан",
-    )
+    logger.info("Каталог %s, ссылок %s, бот @%s", len(tracks), len(sources), BOT)
     if args.action == "status":
+        logger.info("Сессия на диске: %s", (HOME / "telegram.json").exists())
         return
-    if args.action == "check":
-        remote(config)
-        logger.info("Доступ к боту, базе и архиву проверен")
-        return
-    if not sources:
-        raise ValueError("Список источников пуст")
-    if args.action == "publish":
-        remote(config)
-    count = 0
-    for row in sources:
-        name = row["file"]
-        key = hashlib.sha256(json.dumps([row, tracks[name]]).encode()).hexdigest()
-        dest = HOME / (key + ".mp3")
-        marker = HOME / (key + ".sent")
-        if marker.exists() or (args.action == "download" and dest.exists()):
-            continue
-        if not dest.exists():
-            download(row["url"], dest)
-        validate(dest)
-        if args.action == "publish":
-            data = dest.read_bytes()
-            header = {
-                "file": name, "track": tracks[name], "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-            remote(config, json.dumps(header).encode() + b"\n" + data)
-            marker.write_text(header["sha256"])
-        logger.info("%s %s", name, args.action)
-        count += 1
-        if count >= args.limit:
-            break
+    with (HOME / "music.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        asyncio.run(run(args, tracks, sources))
+
+
+async def telegram_download(client, url, dest):
+    match = re.fullmatch(r"/([a-zA-Z0-9_]{5,32})/([1-9][0-9]*)", urlsplit(url).path)
+    if not match:
+        raise ValueError("Ожидается прямая ссылка на пост https://t.me/канал/номер")
+    channel = await client.get_entity(match[1])
+    if not getattr(channel, "broadcast", False) or getattr(channel, "noforwards", False):
+        raise ValueError("Нужен публичный канал без защиты от копирования")
+    post = await client.get_messages(channel, ids=int(match[2]))
+    if (not post or post.noforwards or not post.audio or post.audio.mime_type != "audio/mpeg"
+            or not 0 < post.audio.size <= 50_000_000):
+        raise ValueError("Нет доступного MP3 в этом посте")
+    temp = dest.with_suffix(f".{os.getpid()}.part.mp3")
+    try:
+        with temp.open("xb") as output:
+            await client.download_media(post, file=output)
+        if temp.stat().st_size != post.audio.size:
+            raise ValueError("Неполная загрузка")
+        validate(temp)
+        temp.replace(dest)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+async def run(args, tracks, sources):
+    client = None
+    try:
+        if args.action != "download" or any(
+            urlsplit(row["url"]).hostname == "t.me" for row in sources
+        ):
+            client, bot = await connect(args.action == "login")
+            if args.action in ("login", "check"):
+                logger.info("Telegram подключён, найден @%s", BOT)
+                return
+        if not sources:
+            raise ValueError("Список источников пуст")
+        count = 0
+        for row in sources:
+            name = row["file"]
+            key = hashlib.sha256(json.dumps([row, tracks[name]]).encode()).hexdigest()
+            dest = HOME / (key + ".mp3")
+            marker = HOME / (key + ".sent")
+            pending = HOME / (key + ".pending")
+            if marker.exists() or (args.action == "download" and dest.exists()):
+                continue
+            if pending.exists():
+                raise ValueError(f"{name}: проверьте предыдущую отправку и {pending.name}")
+            if not dest.exists():
+                if urlsplit(row["url"]).hostname == "t.me":
+                    await telegram_download(client, row["url"], dest)
+                else:
+                    await asyncio.to_thread(download, row["url"], dest)
+            seconds = validate(dest)
+            if args.action == "publish":
+                if count:
+                    await asyncio.sleep(4)
+                pending.write_text(name)
+                message_id = await send_audio(client, bot, dest, tracks[name], seconds)
+                pending.write_text(str(message_id))
+                pending.replace(marker)
+            logger.info("%s %s", name, args.action)
+            count += 1
+            if count >= args.limit:
+                break
+    finally:
+        if client is not None:
+            await client.disconnect()
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+    except (ValueError, OSError) as exc:
         sys.exit(str(exc))
+    except Exception as exc:
+        sys.exit(f"Ошибка {type(exc).__name__}. Проверьте вход и последние сообщения бота.")
