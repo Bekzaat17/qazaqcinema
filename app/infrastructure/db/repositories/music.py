@@ -104,6 +104,21 @@ class PgTrackRepository:
         found = {model.id: _track_to_domain(model) for model in result}
         return [found[track_id] for track_id in track_ids if track_id in found]
 
+    async def by_keys(self, keys: Sequence[str]) -> dict[str, Track]:
+        if not keys:
+            return {}
+        position = func.row_number().over(
+            partition_by=TrackModel.search_key,
+            order_by=(TrackModel.play_count.desc(), TrackModel.id),
+        )
+        ranked = select(TrackModel.id, position.label("position")).where(
+            _visible, TrackModel.search_key.in_(keys)
+        ).subquery()
+        stmt = select(TrackModel).join(ranked, TrackModel.id == ranked.c.id).where(
+            ranked.c.position == 1
+        )
+        return {row.search_key: _track_to_domain(row) for row in await self._session.scalars(stmt)}
+
     async def list_recent(self, limit: int, offset: int = 0) -> list[Track]:
         stmt = (
             select(TrackModel).where(_visible)

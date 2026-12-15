@@ -161,7 +161,7 @@ class CollectionDetailOut(CollectionOut):
 def collection_out(view: CollectionView) -> CollectionOut:
     performers = list(dict.fromkeys(track.performer for track in view.tracks))[:3]
     return CollectionOut(
-        key=view.collection.kind.value,
+        key=view.collection.key,
         title=view.collection.title,
         subtitle=view.collection.subtitle,
         track_count=len(view.tracks),

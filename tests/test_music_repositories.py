@@ -250,3 +250,17 @@ async def test_uploaded_counter_counts_only_visible_own_tracks(session: AsyncSes
     assert await tracks.count_uploaded(1) == 2
     await tracks.hide(first.id)
     assert await tracks.count_uploaded(1) == 1
+
+
+async def test_mix_selects_one_visible_version(session: AsyncSession) -> None:
+    tracks = PgTrackRepository(session)
+    first = await tracks.add(_track("a"))
+    second = await tracks.add(_track("b"))
+    assert first.id is not None and second.id is not None
+    key = track_key(first.performer, first.title)
+    await tracks.increment_play_count(second.id)
+    assert (await tracks.by_keys([key]))[key].id == second.id
+    await tracks.hide(second.id)
+    assert (await tracks.by_keys([key]))[key].id == first.id
+    await tracks.hide(first.id)
+    assert not await tracks.by_keys([key])

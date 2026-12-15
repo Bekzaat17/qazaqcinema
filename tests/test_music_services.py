@@ -27,6 +27,7 @@ from app.application.services.playlist_service import PlaylistService
 from app.domain.analytics.events import EventKind
 from app.domain.entities.user import User
 from app.domain.music.chart import ChartEntry
+from app.domain.music.collections import MIXES, get_collection
 from app.domain.music.links import MusicLink
 from app.domain.music.playlist import MAX_PLAYLISTS_PER_USER, Playlist
 from app.domain.music.track import AudioUpload, Track, track_key
@@ -67,6 +68,12 @@ class FakeTracks:
     async def rename(self, track_id: int, title: str, performer: str) -> None:
         self.rows[track_id].title = title
         self.rows[track_id].performer = performer
+
+    async def by_keys(self, keys: Sequence[str]) -> dict[str, Track]:
+        return {
+            track_key(t.performer, t.title): t for t in self.rows.values()
+            if not t.is_hidden and track_key(t.performer, t.title) in keys
+        }
 
     async def list_recent(self, limit: int, offset: int = 0) -> list[Track]:
         return list(self.rows.values())[offset:offset + limit]
@@ -529,7 +536,7 @@ async def test_empty_collections_are_hidden() -> None:
     service, *_ = _catalog()
     assert await service.collections(_NOW) == []
     await service.ingest(_upload(), 42, _NOW)
-    keys = [view.collection.kind.value for view in await service.collections(_NOW)]
+    keys = [view.collection.key for view in await service.collections(_NOW)]
     # Хитов недели ещё нет (никто не слушал), новые и лучшие уже есть.
     assert keys == ["new", "best"]
 
@@ -629,3 +636,31 @@ async def test_batch_upload_reuses_archive_message() -> None:
     service, *_ = _catalog()
     result = await service.ingest(_upload(), 42, _NOW, archive_id=777)
     assert result.track is not None and result.track.archive_message_id == 777
+
+
+async def test_curated_order_visibility_and_details() -> None:
+    service, tracks, *_ = _catalog()
+    for title in ("Аэропорт", "Sagynysh"):
+        await service.ingest(AudioUpload(
+            title, title, 180, title=title,
+            performer="Sadraddin" if title == "Аэропорт" else "Sadraddin & Bakr",
+        ), 42, _NOW)
+    vip = get_collection("vip_qazaq")
+    assert vip is not None
+    view = await service.collection(vip, _NOW)
+    assert [t.title for t in view.tracks] == ["Sagynysh", "Аэропорт"]
+    assert (await service.collections(_NOW))[0] == view
+    await tracks.hide(2)
+    assert [t.title for t in (await service.collection(vip, _NOW)).tracks] == ["Аэропорт"]
+
+
+def test_curated_chart_matches() -> None:
+    import csv
+    from pathlib import Path
+
+    with Path("content/kz1000.csv").open(encoding="utf-8-sig") as stream:
+        keys = {track_key(r["performer"], r["title"]) for r in csv.DictReader(stream)}
+    assert len({mix.key for mix in MIXES}) == len(MIXES) == 12
+    for mix in MIXES:
+        assert len(set(mix.keys)) == mix.size
+        assert set(mix.keys) <= keys

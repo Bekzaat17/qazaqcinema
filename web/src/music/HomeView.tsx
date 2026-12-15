@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 
-import { Flame, Loader2, Music2, Plus, Search, SearchX, Send, Sparkles, Trophy, TrendingUp, Users, X, type LucideIcon } from "../ui-kit/adapters/icons";
+import { AudioLines, Crown, Disc3, Globe2, Headphones, Heart, Mic2, MoonStar, PartyPopper, Radio, Flame, Loader2, Music2, Plus, Search, SearchX, Send, Sparkles, Trophy, TrendingUp, Users, X, type LucideIcon } from "../ui-kit/adapters/icons";
 
 import { openBotChat } from "../lib/telegram";
 
@@ -13,6 +13,18 @@ import { tracksLabel } from "./format";
 
 /** Значок готовой подборки по её ключу (подпись приходит с бэка). */
 export const COLLECTION_ICONS: Record<string, LucideIcon> = {
+  vip_qazaq: Crown,
+  hip_hop: Headphones,
+  qazaq: Music2,
+  global: Globe2,
+  rap: Mic2,
+  kz_rap: AudioLines,
+  toi: PartyPopper,
+  night: MoonStar,
+  love: Heart,
+  dance: Disc3,
+  k_pop: Sparkles,
+  nostalgia: Radio,
   week_hits: Flame,
   new: Sparkles,
   best: Trophy,
@@ -186,7 +198,7 @@ export default function HomeView(props: HomeViewProps) {
                     seed={collection.title}
                     Icon={COLLECTION_ICONS[collection.key]}
                     title={collection.title}
-                    caption={collection.performers.length ? `${collection.performers.join(", ")} және т.б.` : collection.subtitle}
+                    caption={`${tracksLabel(collection.track_count)} · ${collection.subtitle}`}
                     onClick={() => onOpenCollection(collection)}
                   />
                 ))}

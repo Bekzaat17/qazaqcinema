@@ -193,7 +193,17 @@ class MusicCatalogService:
             requests=await self._requests.list_open(REQUESTS_SHOWN),
         )
 
+    async def _mixes(self, mixes: list[Collection]) -> list[CollectionView]:
+        keys = sorted({key for mix in mixes for key in mix.keys})
+        found = await self._tracks.by_keys(keys)
+        return [
+            CollectionView(mix, [found[key] for key in mix.keys if key in found])
+            for mix in mixes
+        ]
+
     async def collection(self, collection: Collection, now: datetime) -> CollectionView:
+        if collection.kind is CollectionKind.CURATED:
+            return (await self._mixes([collection]))[0]
         if collection.kind is CollectionKind.WEEK_HITS:
             tracks = await self._tracks.top_tracks(now - _HITS_WINDOW, now, collection.size)
         elif collection.kind is CollectionKind.NEW:
@@ -204,7 +214,10 @@ class MusicCatalogService:
 
     async def collections(self, now: datetime) -> list[CollectionView]:
         """Все готовые подборки; пустые не показываем — «плейлист из нуля песен» как поломка."""
-        views = [await self.collection(c, now) for c in COLLECTIONS]
+        views = await self._mixes([c for c in COLLECTIONS if c.kind is CollectionKind.CURATED])
+        for collection in COLLECTIONS:
+            if collection.kind is not CollectionKind.CURATED:
+                views.append(await self.collection(collection, now))
         return [view for view in views if view.tracks]
 
     async def details(self, track_id: int) -> TrackDetails | None:
