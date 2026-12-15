@@ -623,3 +623,9 @@ async def test_link_to_missing_song_is_not_found() -> None:
     missing_playlist = await service.send_link(5, MusicLink(playlist_code="nope1234"), _NOW)
     assert missing_track.outcome is SendOutcome.NOT_FOUND
     assert missing_playlist.outcome is SendOutcome.NOT_FOUND
+
+
+async def test_batch_upload_reuses_archive_message() -> None:
+    service, *_ = _catalog()
+    result = await service.ingest(_upload(), 42, _NOW, archive_id=777)
+    assert result.track is not None and result.track.archive_message_id == 777

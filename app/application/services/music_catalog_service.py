@@ -126,7 +126,10 @@ class MusicCatalogService:
         self._archive = archive
         self._events = events
 
-    async def ingest(self, upload: AudioUpload, uploader_id: int, now: datetime) -> IngestResult:
+    async def ingest(
+        self, upload: AudioUpload, uploader_id: int, now: datetime,
+        *, archive_id: int | None = None,
+    ) -> IngestResult:
         if not is_music(upload):
             return IngestResult(IngestOutcome.NOT_MUSIC)
         existing = await self._tracks.by_unique_id(upload.file_unique_id)
@@ -145,9 +148,10 @@ class MusicCatalogService:
         if duplicate is not None and duplicate.id is not None:
             await self._library.add(uploader_id, duplicate.id, now)
             return IngestResult(IngestOutcome.EXISTING, duplicate)
-        archive_id = await self._archive.store(
-            upload.file_id, f"{name.performer} — {name.title}\n#u{uploader_id}"
-        )
+        if archive_id is None:
+            archive_id = await self._archive.store(
+                upload.file_id, f"{name.performer} — {name.title}\n#u{uploader_id}"
+            )
         track = await self._tracks.add(Track(
             title=name.title,
             performer=name.performer,

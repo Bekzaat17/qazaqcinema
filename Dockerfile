@@ -27,4 +27,5 @@ CMD ["python", "-m", "app.main"]
 FROM runtime AS test
 RUN pip install --no-cache-dir ".[dev]"
 COPY tests ./tests
+COPY scripts/music.py ./scripts/music.py
 CMD ["pytest"]

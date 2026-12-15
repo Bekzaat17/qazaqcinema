@@ -42,6 +42,8 @@ class BotConfig(BaseSettings):
     # Приватный канал-архив МУЗЫКИ: копия каждого трека, присланного слушателями.
     # 0 → копий нет, треки всё равно попадают в каталог (file_id у бота рабочий).
     music_channel_id: int = 0
+    music_source_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)
+    music_import_user_id: int = Field(default=0, ge=0)
     # ПУБЛИЧНЫЙ канал-витрина: туда бот сам постит фильм дня (раз в сутки) и новинки.
     # Не путать с `archive_channel_id`: там лежит видео и он приватный, здесь — афиши.
     # 0 = канал не настроен → публикация тихий no-op (тот же приём «по заполненности
@@ -70,7 +72,7 @@ class BotConfig(BaseSettings):
     # `Connection timed out`), а исходящий getUpdates работает. Web App остаётся на https.
     force_polling: bool = False
 
-    _ids = field_validator("admin_user_ids", mode="before")(_split_csv_ints)
+    _ids = field_validator("admin_user_ids", "music_source_ids", mode="before")(_split_csv_ints)
 
     @property
     def webhook_full_url(self) -> str:

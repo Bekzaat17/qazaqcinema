@@ -10,9 +10,12 @@
 
 from __future__ import annotations
 
+import csv
 import logging
 from datetime import UTC, datetime
+from functools import cache
 from html import escape
+from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.enums import ChatType
@@ -25,6 +28,7 @@ from dishka.integrations.aiogram import inject
 
 from app.application.ports.lock import Lock
 from app.application.ports.rate_limit import RateLimiter
+from app.application.ports.repositories import UserRepository
 from app.application.services.music_catalog_service import (
     IngestOutcome,
     IngestResult,
@@ -34,7 +38,7 @@ from app.application.services.music_catalog_service import (
 from app.bot.keyboards.common import MUSIC_RENAME_PREFIX, music_keyboard
 from app.bot.security import is_admin
 from app.config.settings import AppConfig
-from app.domain.music.track import AudioUpload
+from app.domain.music.track import AudioUpload, track_key, track_name
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +96,53 @@ def _upload(message: Message) -> AudioUpload | None:
         file_size=audio.file_size,
         mime_type=audio.mime_type,
     )
+
+
+@cache
+def _chart_keys() -> frozenset[str]:
+    path = Path(__file__).resolve().parents[3] / "content" / "kz1000.csv"
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        return frozenset(
+            track_key(row["performer"], row["title"]) for row in csv.DictReader(stream)
+        )
+
+
+def channel_upload(message: Message, config: AppConfig) -> AudioUpload | None:
+    bot = config.bot
+    if (
+        message.chat.type != ChatType.CHANNEL
+        or message.chat.id not in bot.music_source_ids
+        or message.chat.id == bot.music_channel_id
+        or message.has_protected_content
+        or message.forward_origin is not None
+        or not bot.music_import_user_id
+        or not is_admin(bot.music_import_user_id, bot.admin_user_ids)
+    ):
+        return None
+    upload = _upload(message)
+    if upload is None:
+        return None
+    name = track_name(upload)
+    return upload if track_key(name.performer, name.title) in _chart_keys() else None
+
+
+@router.channel_post(F.audio)
+@inject
+async def receive_channel_audio(
+    message: Message,
+    config: FromDishka[AppConfig],
+    users: FromDishka[UserRepository],
+    music: FromDishka[MusicCatalogService],
+) -> None:
+    upload = channel_upload(message, config)
+    if upload is None:
+        return
+    admin = config.bot.music_import_user_id
+    if await users.get(admin) is None:
+        logger.error("Администратор импорта музыки не зарегистрирован")
+        return
+    result = await music.ingest(upload, admin, datetime.now(UTC))
+    logger.info("Канал %s, пост %s: %s", message.chat.id, message.message_id, result.outcome.value)
 
 
 def _reply_text(result: IngestResult, album: bool) -> str:
