@@ -1,10 +1,11 @@
 """Короткоживущие результаты поиска. В запросе добавления клиент передаёт только ID."""
 import hashlib
+import logging
 import secrets
 from datetime import UTC, datetime
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, TypeAdapter
@@ -23,7 +24,13 @@ from app.config.settings import AppConfig
 from app.domain.entities.user import User
 from app.domain.music.search import exact_song, fold
 from app.domain.music.track import track_key
-from app.infrastructure.telegram.live_music import Source, discard_copy, import_post, live
+from app.infrastructure.telegram.live_music import (
+    Source,
+    TransferError,
+    discard_copy,
+    import_post,
+    live,
+)
 
 router = APIRouter(prefix="/api/music/external", tags=["music"], route_class=DishkaRoute)
 _rows = TypeAdapter(list[Source])
@@ -53,7 +60,7 @@ async def search(
         return []
     await session.commit()
     local_keys = {track_key(t.performer, t.title) for t in local}
-    key = "qm:query:v2:" + hashlib.sha256(query.casefold().encode()).hexdigest()
+    key = "qm:query:v3:" + hashlib.sha256(query.casefold().encode()).hexdigest()
     cached = await redis.get(key)
     if cached:
         rows = _rows.validate_json(cached)
@@ -106,7 +113,16 @@ async def add(
     await session.commit()
     try:
         imported = await import_post(bot, archive, source)
+    except TransferError as exc:
+        code = str(exc)
+        logging.getLogger(__name__).warning("Не удалось добавить аудио (%s)", code)
+        raise HTTPException(429 if code == "telegram_cooldown" else 502, code) from exc
+    except TelegramRetryAfter as exc:
+        raise HTTPException(
+            429, "telegram_cooldown", headers={"Retry-After": str(exc.retry_after)}
+        ) from exc
     except TelegramAPIError as exc:
+        logging.getLogger(__name__).warning("Bot API при импорте (%s)", type(exc).__name__)
         raise HTTPException(503, "telegram_unavailable") from exc
     if not imported:
         raise HTTPException(410, "source_changed")

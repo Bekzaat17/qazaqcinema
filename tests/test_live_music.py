@@ -25,7 +25,7 @@ def sample():
         id=3,
         noforwards=False,
         fwd_from=None,
-        audio=SimpleNamespace(size=5000000, mime_type="audio/mpeg"),
+        audio=SimpleNamespace(id=999, size=5000000, mime_type="audio/mpeg"),
         file=SimpleNamespace(performer="Қайрат Нұртас", title="Ауру", duration=200),
     )
     return ch, msg
@@ -159,13 +159,17 @@ async def test_rank_catalog_and_expand_on_near_match():
 
     music = AsyncMock()
     songs = [
-        SimpleNamespace(id=i, title=title, performer=artist, duration_sec=200,
-                        play_count=0, saves_count=0)
-        for i, (artist, title) in enumerate([
-            ("Kazybek Kuraiysh", "Таптым-Ау Сені"),
-            ("Kairat Nurtas", "Сені сүйем"),
-            ("Kairat Nurtas", "Сені сүйем (Remix)"),
-        ], 1)
+        SimpleNamespace(
+            id=i, title=title, performer=artist, duration_sec=200, play_count=0, saves_count=0
+        )
+        for i, (artist, title) in enumerate(
+            [
+                ("Kazybek Kuraiysh", "Таптым-Ау Сені"),
+                ("Kairat Nurtas", "Сені сүйем"),
+                ("Kairat Nurtas", "Сені сүйем (Remix)"),
+            ],
+            1,
+        )
     ]
     music.search.return_value = songs
     rows = await list_tracks(music, "Сені сүйем", "new", 0, 50, User(42))
@@ -202,3 +206,128 @@ async def test_more_channels_and_no_early_stop_on_inexact_hit():
     rows = await search.find("Shape of You")
     assert [row.title for row in rows] == ["Shape of You", "Shape of You (Cover)"]
     assert len(visited) == 8
+
+
+def session_client(monkeypatch):
+    worker = tg.LiveSearch()
+    worker.client = AsyncMock()
+    worker.client.is_connected = lambda: True
+    ch, msg = sample()
+    target = SimpleNamespace(id=4444, broadcast=True, username=None, creator=True)
+    worker.client.get_entity.side_effect = [ch, target]
+    worker.client.get_messages.return_value = msg
+    worker.client.forward_messages.return_value = SimpleNamespace(id=121)
+    monkeypatch.setattr(tg, "live", worker)
+    return worker.client
+
+
+@pytest.mark.parametrize("stage", ["get_chat", "forward_message"])
+async def test_bot_denied_then_session_copy(monkeypatch, stage):
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import GetChat
+
+    client = session_client(monkeypatch)
+    bot = make_bot()
+    archive = -1000000004444
+    getattr(bot, stage).side_effect = TelegramBadRequest(
+        method=GetChat(chat_id="@publicmusic"), message="Bad Request: chat not found"
+    )
+    bot.edit_message_caption.return_value = bot.forward_message.return_value
+    upload, post_id = await tg.import_post(bot, archive, source())
+    assert post_id == 121 and upload.file_id == "audio"
+    client.forward_messages.assert_awaited_once()
+    assert client.forward_messages.await_args.args[1] == source().post_id
+    assert client.forward_messages.await_args.kwargs["silent"]
+    assert bot.edit_message_caption.await_args.kwargs["chat_id"] == archive
+    client.download_media.assert_not_called()
+    bot.delete_message.assert_not_called()
+
+
+@pytest.mark.parametrize("condition", ["post", "channel", "missing", "replaced", "other_id"])
+async def test_session_rechecks_source(monkeypatch, condition):
+    client = session_client(monkeypatch)
+    ch, msg = sample()
+    client.get_entity.side_effect = [ch]
+    if condition == "post":
+        msg.noforwards = True
+    elif condition == "channel":
+        ch.noforwards = True
+    elif condition == "missing":
+        msg = None
+    elif condition == "replaced":
+        msg.audio.id += 1
+    else:
+        ch.id += 1
+    client.get_messages.return_value = msg
+    assert await tg.live.transfer(-1000000004444, source()) is None
+    client.forward_messages.assert_not_called()
+
+
+async def test_cold_session_finds_archive(monkeypatch):
+    client = session_client(monkeypatch)
+    target = SimpleNamespace(id=4444, broadcast=True, username=None, creator=True)
+    archive = -1000000004444
+    client.get_entity.side_effect = [sample()[0], ValueError("missing access hash")]
+
+    async def dialogs(**kwargs):
+        yield SimpleNamespace(id=archive, entity=target)
+
+    client.iter_dialogs = dialogs
+    assert await tg.live.transfer(archive, source()) == 121
+    assert client.forward_messages.await_args.args[0] is target
+
+
+async def test_archive_write_access_required(monkeypatch):
+    client = session_client(monkeypatch)
+    target = SimpleNamespace(
+        id=4444, broadcast=True, username=None, creator=False, admin_rights=None
+    )
+    client.get_entity.side_effect = [sample()[0], target]
+    with pytest.raises(tg.TransferError, match="archive_access"):
+        await tg.live.transfer(-1000000004444, source())
+    client.forward_messages.assert_not_called()
+
+
+async def test_no_second_copy_on_network_error(monkeypatch):
+    from aiogram.exceptions import TelegramNetworkError
+    from aiogram.methods import GetChat
+
+    client = session_client(monkeypatch)
+    bot = make_bot()
+    bot.forward_message.side_effect = TelegramNetworkError(
+        method=GetChat(chat_id="@publicmusic"), message="Request timeout"
+    )
+    with pytest.raises(TelegramNetworkError):
+        await tg.import_post(bot, -1000000004444, source())
+    client.forward_messages.assert_not_called()
+
+
+async def test_failed_archive_confirmation_cleans_up(monkeypatch):
+    from aiogram.exceptions import TelegramForbiddenError
+    from aiogram.methods import GetChat
+
+    session_client(monkeypatch)
+    bot = make_bot()
+    bot.get_chat.side_effect = TelegramForbiddenError(
+        method=GetChat(chat_id="@publicmusic"), message="Forbidden"
+    )
+    bot.edit_message_caption.side_effect = TelegramForbiddenError(
+        method=GetChat(chat_id=-1000000004444), message="No edit permission"
+    )
+    with pytest.raises(tg.TransferError, match="archive_edit"):
+        await tg.import_post(bot, -1000000004444, source())
+    bot.delete_message.assert_awaited_once_with(-1000000004444, 121)
+
+
+async def test_floodwait_pauses_transfers_and_search(monkeypatch):
+    from telethon.errors import FloodWaitError
+
+    client = session_client(monkeypatch)
+    client.get_messages.side_effect = FloodWaitError(request=None, capture=60)
+    with pytest.raises(tg.TransferError, match="telegram_cooldown"):
+        await tg.live.transfer(-1000000004444, source())
+    with pytest.raises(tg.TransferError, match="telegram_cooldown"):
+        await tg.live.transfer(-1000000004444, source())
+    assert await tg.live.search("Ауру") is None
+    client.get_messages.assert_awaited_once()
+    client.forward_messages.assert_not_called()

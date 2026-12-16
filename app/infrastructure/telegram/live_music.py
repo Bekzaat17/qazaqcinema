@@ -1,4 +1,4 @@
-"""Один клиент на процесс API. В Telegram уходит только текст поискового запроса."""
+"""Поиск и резервная пересылка аудио внутри Telegram одним клиентом на процесс API."""
 import asyncio
 import hashlib
 import json
@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNotFound,
+)
+from aiogram.types import Message
 from pydantic import BaseModel
 
 from app.domain.music.search import exact_song, fold
@@ -52,6 +58,7 @@ class Source(BaseModel):
     channel: str
     channel_id: int
     post_id: int
+    document_id: int = 0
     performer: str
     title: str
     duration_sec: int
@@ -75,12 +82,17 @@ def candidate(ch: Any, msg: Any, query: str) -> Source | None:
     name = track_name(AudioUpload("", "", msg.file.duration, msg.file.title, msg.file.performer))
     row = Source(
         channel=ch.username, channel_id=-(10**12 + ch.id), post_id=msg.id,
+        document_id=msg.audio.id,
         performer=name.performer, title=name.title, duration_sec=msg.file.duration,
         size=msg.audio.size,
     )
     if not all(word in row.key for word in fold(query).split()):
         return None
     return row
+
+
+class TransferError(Exception):
+    """Код ошибки для API без названий каналов и данных сессии."""
 
 
 class LiveSearch:
@@ -234,6 +246,60 @@ class LiveSearch:
         return ranked[:RESULT_LIMIT]
 
 
+    async def archive_channel(self, archive: int) -> Any:
+        from telethon.errors import ChannelInvalidError, ChannelPrivateError
+
+        # Строка сессии не содержит access_hash приватного канала после рестарта.
+        try:
+            channel = await self.client.get_entity(archive)
+        except (ValueError, ChannelInvalidError, ChannelPrivateError):
+            channel = None
+            async for dialog in self.client.iter_dialogs(limit=300, ignore_migrated=True):
+                if dialog.id == archive:
+                    channel = dialog.entity
+                    break
+        if (not channel or not getattr(channel, "broadcast", False) or channel.username
+                or -(10**12 + channel.id) != archive
+                or not (channel.creator or getattr(channel.admin_rights, "post_messages", False))):
+            raise TransferError("archive_access")
+        return channel
+
+    async def transfer(self, archive: int, row: Source) -> int | None:
+        """Пересылка внутри Telegram, только между проверенными каналами."""
+        from telethon.errors import FloodWaitError, RPCError
+
+        if not row.document_id:
+            return None
+        if time.monotonic() < self.retry_at:
+            raise TransferError("telegram_cooldown")
+        try:
+            async with asyncio.timeout(16), self.lock:
+                if time.monotonic() < self.retry_at:
+                    raise TransferError("telegram_cooldown")
+                await self.connect()
+                channel = await self.client.get_entity("@" + row.channel)
+                if not public_channel(channel) or -(10**12 + channel.id) != row.channel_id:
+                    return None
+                original = await self.client.get_messages(channel, ids=row.post_id)
+                if not original or candidate(channel, original, "") != row:
+                    return None
+                target = await self.archive_channel(archive)
+                # Копируем по ID поста, Telegram сам проверяет запрет пересылки.
+                sent = await self.client.forward_messages(
+                    target, row.post_id, from_peer=channel, silent=True,
+                    drop_author=True, drop_media_captions=True,
+                )
+                if not sent:
+                    return None
+                return int(sent.id)
+        except FloodWaitError as exc:
+            self.retry_at = max(self.retry_at, time.monotonic() + exc.seconds)
+            raise TransferError("telegram_cooldown") from exc
+        except (ValueError, RPCError, OSError, TimeoutError) as exc:
+            LOG.warning("Ошибка переноса поста в архив (%s)", type(exc).__name__)
+            raise TransferError("transfer_failed") from exc
+
+
 live = LiveSearch()
 
 
@@ -244,16 +310,48 @@ async def discard_copy(bot: Bot, archive: int, post_id: int) -> None:
         LOG.warning("Не удалось снять лишнюю копию %s", post_id)
 
 
+async def session_copy(bot: Bot, archive: int, row: Source) -> Message | None:
+    """Получаем file_id именно нашего бота из ответа на изменение подписи копии."""
+    post_id = await live.transfer(archive, row)
+    if post_id is None:
+        return None
+    try:
+        post = await bot.edit_message_caption(
+            chat_id=archive, message_id=post_id, parse_mode=None,
+            caption=f"{row.performer} — {row.title}",
+        )
+    except TelegramAPIError as exc:
+        LOG.warning("Бот не смог подтвердить копию %d (%s)", post_id, type(exc).__name__)
+        await discard_copy(bot, archive, post_id)
+        raise TransferError("archive_edit") from exc
+    if isinstance(post, bool) or post.message_id != post_id:
+        await discard_copy(bot, archive, post_id)
+        raise TransferError("archive_edit")
+    return post
+
+
 async def import_post(bot: Bot, archive: int, row: Source) -> tuple[AudioUpload, int] | None:
-    if not archive or archive == row.channel_id:
+    if not archive:
+        raise TransferError("archive_access")
+    if archive == row.channel_id:
         return None
     handle = "@" + row.channel
-    chat = await bot.get_chat(handle)
-    if chat.id != row.channel_id or chat.type != "channel" or chat.has_protected_content:
-        return None
-    post = await bot.forward_message(
-        chat_id=archive, from_chat_id=handle, message_id=row.post_id, disable_notification=True,
-    )
+    stage = "get_chat"
+    try:
+        chat = await bot.get_chat(handle)
+        if chat.id != row.channel_id or chat.type != "channel" or chat.has_protected_content:
+            return None
+        stage = "forward_message"
+        post = await bot.forward_message(
+            chat_id=archive, from_chat_id=handle, message_id=row.post_id, disable_notification=True,
+        )
+    except (TelegramBadRequest, TelegramForbiddenError, TelegramNotFound) as exc:
+        # Только однозначный отказ. При таймауте Telegram мог уже создать копию.
+        LOG.info("Bot API %s (%s), пробуем сессию поиска", stage, type(exc).__name__)
+        copied = await session_copy(bot, archive, row)
+        if copied is None:
+            return None
+        post = copied
     audio = post.audio
     if (audio and audio.mime_type == "audio/mpeg" and not post.has_protected_content
             and audio.file_size == row.size and audio.duration == row.duration_sec):
