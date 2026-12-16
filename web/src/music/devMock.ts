@@ -72,7 +72,7 @@ export function mockMusic(path: string, url: URL, init?: RequestInit): { handled
   }
   if (path === "/api/music/tracks") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
-    return { handled: true, data: TRACKS.filter((t) => `${t.performer} ${t.title}`.toLowerCase().includes(q)) };
+    return { handled: true, data: TRACKS.filter((t) => `${t.performer} ${t.title}`.toLowerCase().includes(q)).map((t) => ({ ...t, exact_match: [t.title, t.performer, t.performer + " " + t.title].some((v) => v.toLowerCase() === q) })) };
   }
   let m: RegExpExecArray | null = /^\/api\/music\/tracks\/(\d+)\/details$/.exec(path);
   if (m) {

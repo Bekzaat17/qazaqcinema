@@ -91,10 +91,10 @@ async def test_only_after_empty_catalog(monkeypatch):
     session, limiter, music = AsyncMock(), AsyncMock(), AsyncMock()
     user = User(42)
     args = session, limiter, redis, music, "Ауру", user
-    music.search.return_value = [object()]
+    music.search.return_value = [SimpleNamespace(performer="Қайрат Нұртас", title="Ауру")]
     assert not await api.search(*args)
     lookup.assert_not_called()
-    music.search.return_value = []
+    music.search.return_value = [SimpleNamespace(performer="A", title="Аурухана")]
     hits = await api.search(*args)
     assert hits and hits[0].title == "Ауру"
     assert "channel" not in hits[0].model_dump()
@@ -141,6 +141,9 @@ async def test_live_channel_fallback():
                 return SimpleNamespace(chats=[], messages=[])
             return SimpleNamespace(chats=[ch], results=[SimpleNamespace(channel_id=ch.id)])
 
+        async def get_entity(self, handle):
+            raise ValueError("Missing")
+
         async def iter_messages(self, peer, **kwargs):
             assert peer == ch and kwargs["search"] == "Ауру"
             yield msg
@@ -149,3 +152,53 @@ async def test_live_channel_fallback():
     search = tg.LiveSearch()
     search.client = Client()
     assert await search.find("Ауру") == [source()]
+
+
+async def test_rank_catalog_and_expand_on_near_match():
+    from app.api.routers.music import list_tracks
+
+    music = AsyncMock()
+    songs = [
+        SimpleNamespace(id=i, title=title, performer=artist, duration_sec=200,
+                        play_count=0, saves_count=0)
+        for i, (artist, title) in enumerate([
+            ("Kazybek Kuraiysh", "Таптым-Ау Сені"),
+            ("Kairat Nurtas", "Сені сүйем"),
+            ("Kairat Nurtas", "Сені сүйем (Remix)"),
+        ], 1)
+    ]
+    music.search.return_value = songs
+    rows = await list_tracks(music, "Сені сүйем", "new", 0, 50, User(42))
+    assert [(r.id, r.exact_match) for r in rows] == [(2, True), (1, False), (3, False)]
+    assert tg.exact_song("Қайрат Нұртас — Сені сүйем", "Kairat Nurtas", "Сені сүйем")
+    assert not tg.exact_song("Адель", "Kalifarniya & Kairat Nurtas", "Ademi")
+
+
+async def test_more_channels_and_no_early_stop_on_inexact_hit():
+    ch, msg = sample()
+    msg.file.performer = "Ed Sheeran"
+    msg.file.title = "Shape of You (Cover)"
+    visited = []
+
+    class Client:
+        async def __call__(self, request):
+            if hasattr(request, "broadcasts_only"):
+                return SimpleNamespace(chats=[ch], messages=[msg])
+            return SimpleNamespace(chats=[], results=[])
+
+        async def get_entity(self, handle):
+            return ch
+
+        async def iter_messages(self, peer, **kwargs):
+            visited.append(peer.id)
+            if len(visited) == 8:
+                _, exact = sample()
+                exact.file.performer = "Ed Sheeran"
+                exact.file.title = "Shape of You"
+                yield exact
+
+    search = tg.LiveSearch()
+    search.client = Client()
+    rows = await search.find("Shape of You")
+    assert [row.title for row in rows] == ["Shape of You", "Shape of You (Cover)"]
+    assert len(visited) == 8

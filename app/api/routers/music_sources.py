@@ -21,7 +21,8 @@ from app.application.services.music_catalog_service import IngestOutcome, MusicC
 from app.application.services.music_library_service import MusicLibraryService
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
-from app.domain.music.search import fold
+from app.domain.music.search import exact_song, fold
+from app.domain.music.track import track_key
 from app.infrastructure.telegram.live_music import Source, discard_copy, import_post, live
 
 router = APIRouter(prefix="/api/music/external", tags=["music"], route_class=DishkaRoute)
@@ -47,10 +48,12 @@ async def search(
         return []
     if not await limiter.hit(f"source_read:{user.telegram_id}", 15, 60):
         raise HTTPException(429, "too_many_requests")
-    if await music.search(query, 1, 0):
+    local = await music.search(query, 50, 0)
+    if any(exact_song(query, t.performer, t.title) for t in local):
         return []
     await session.commit()
-    key = "qm:query:" + hashlib.sha256(query.casefold().encode()).hexdigest()
+    local_keys = {track_key(t.performer, t.title) for t in local}
+    key = "qm:query:v2:" + hashlib.sha256(query.casefold().encode()).hexdigest()
     cached = await redis.get(key)
     if cached:
         rows = _rows.validate_json(cached)
@@ -65,6 +68,8 @@ async def search(
     hits = []
     async with redis.pipeline(transaction=False) as pipe:
         for source in rows:
+            if source.key in local_keys:
+                continue
             uid = secrets.token_hex(16)
             pipe.set(f"qm:hit:{user.telegram_id}:{uid}", source.model_dump_json(), ex=600)
             hits.append(Hit(id=uid, **source.model_dump()))

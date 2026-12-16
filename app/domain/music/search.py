@@ -49,3 +49,9 @@ def fold(text: str) -> str:
 def words(key: str, min_len: int = 2) -> list[str]:
     """Слова ключа, достаточно длинные, чтобы искать их по отдельности (любой порядок)."""
     return [word for word in key.split() if len(word) >= min_len]
+
+
+def exact_song(query: str, performer: str, title: str) -> bool:
+    """Сходство по части строки не должно отменять поиск песни в Telegram."""
+    q, artist, song = fold(query), fold(performer), fold(title)
+    return bool(q) and q in (artist, song, f"{artist} {song}", f"{song} {artist}")

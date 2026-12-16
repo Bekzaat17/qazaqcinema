@@ -48,6 +48,7 @@ from app.config.music import ALL_MIXES, CHART_MIXES
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
 from app.domain.music.collections import get_collection
+from app.domain.music.search import exact_song
 from app.domain.music.seo import artist_key_from_slug, artist_slug
 
 # Лимиты — данные. Чтение щедрое: за одной вышкой (CGNAT) сидят сотни людей.
@@ -91,7 +92,11 @@ async def home(
     return MusicHomeOut.from_domain(await music.home())
 
 
-@router.get("/tracks", response_model=list[TrackOut], dependencies=[_read])
+class SearchTrackOut(TrackOut):
+    exact_match: bool = False
+
+
+@router.get("/tracks", response_model=list[SearchTrackOut], dependencies=[_read])
 async def list_tracks(
     music: FromDishka[MusicCatalogService],
     q: str = Query("", max_length=200),
@@ -99,12 +104,15 @@ async def list_tracks(
     offset: int = Query(0, ge=0, le=100_000),
     limit: int = Query(30, ge=1, le=50),
     _user: User = Depends(get_current_user),
-) -> list[TrackOut]:
+) -> list[SearchTrackOut]:
     if q.strip():
         tracks = await music.search(q, limit, offset)
     else:
         tracks = await music.browse(sort == "popular", limit, offset)
-    return tracks_out(tracks)
+    rows = [SearchTrackOut.from_domain(t) for t in tracks if t.id is not None]
+    for row in rows:
+        row.exact_match = exact_song(q, row.performer, row.title)
+    return sorted(rows, key=lambda t: not t.exact_match)
 
 
 @router.get("/tracks/{track_id}", response_model=TrackOut, dependencies=[_read])

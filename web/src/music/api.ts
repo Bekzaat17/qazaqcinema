@@ -7,6 +7,7 @@ import { request } from "../lib/api";
 
 export interface Track {
   id: number;
+  exact_match?: boolean;
   title: string;
   performer: string;
   duration_sec: number;

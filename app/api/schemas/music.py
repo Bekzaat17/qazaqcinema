@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel, Field
 
@@ -27,7 +27,7 @@ class TrackOut(BaseModel):
     saves_count: int = 0
 
     @classmethod
-    def from_domain(cls, track: Track) -> TrackOut:
+    def from_domain(cls, track: Track) -> Self:
         if track.id is None:
             raise ValueError("трек без id не может быть отдан наружу")
         return cls(

@@ -1,7 +1,9 @@
 """Один клиент на процесс API. В Telegram уходит только текст поискового запроса."""
 import asyncio
+import hashlib
 import json
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -10,12 +12,40 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from pydantic import BaseModel
 
-from app.domain.music.search import fold
+from app.domain.music.search import exact_song, fold
 from app.domain.music.track import AudioUpload, track_key, track_name
 
 SESSION = Path("/var/lib/qzsearch/session.json")
 LOG = logging.getLogger(__name__)
-FALLBACK = ("ANDERQM", "KarakesekRap", "music909mu")
+KZ_CHANNELS = (
+    "ANDERQM", "KarakesekRap", "music909mu", "music_kazakh", "kazakhhhhhh011",
+    "qazaq_pop", "qazaqmusic", "kazakh_toymusic", "QazaQ_MUSICS", "qazaqalliancemusic",
+)
+OTHER_CHANNELS = (
+    "shazam_top200", "mirhit", "topchartvk", "New_Music_Only", "mouzon_music",
+    "topmyz2020", "shakemuz", "muzykatg", "raprussia52", "pesni_treki_novye",
+)
+CHANNEL_LIMIT = 16
+RESULT_LIMIT = 8
+
+
+def public_channel(ch: Any) -> bool:
+    return bool(ch and getattr(ch, "broadcast", False) and ch.username
+                and not (ch.noforwards or ch.scam or ch.fake or ch.restricted))
+
+
+def fallback_handles(query: str) -> list[str]:
+    # Не обходить весь пул подряд. Каналы обеих групп попадают в начало очереди.
+    first, second = KZ_CHANNELS, OTHER_CHANNELS
+    if query.isascii():
+        first, second = second, first
+    # Оставляем опорные каналы, остальные меняем с запросом.
+    pool = [handle for a in range(0, len(first), 2)
+            for handle in (*first[a:a+2], *second[a:a+2])]
+    tail = pool[4:]
+    start = hashlib.sha256(query.casefold().encode()).digest()[0] % len(tail)
+    return pool[:4] + tail[start:] + tail[:start]
+
 
 
 class Source(BaseModel):
@@ -34,10 +64,9 @@ class Source(BaseModel):
 
 def candidate(ch: Any, msg: Any, query: str) -> Source | None:
     if not (
-        ch and getattr(ch, "broadcast", False) and ch.username
-        and not (ch.noforwards or ch.scam or ch.fake or ch.restricted)
+        public_channel(ch)
         and getattr(msg.peer_id, "channel_id", None) == ch.id
-        and msg.audio and not msg.noforwards and not msg.fwd_from
+        and msg.audio and not msg.noforwards
         and msg.audio.mime_type == "audio/mpeg" and 0 < msg.audio.size <= 50_000_000
         and 10 <= (msg.file.duration or 0) <= 3600
         and msg.file.title and msg.file.performer
@@ -59,11 +88,13 @@ class LiveSearch:
         self.client: Any = None
         self.lock = asyncio.Lock()
         self.retry_at = 0.0
+        self.peers: dict[str, tuple[float, Any]] = {}
 
     async def close(self) -> None:
         if self.client:
             await self.client.disconnect()
             self.client = None
+            self.peers.clear()
 
     async def connect(self) -> None:
         from telethon import TelegramClient
@@ -86,9 +117,11 @@ class LiveSearch:
             return None
         from telethon.errors import FloodWaitError
 
+        if self.lock.locked():
+            return None
         async with self.lock:
             try:
-                async with asyncio.timeout(9):
+                async with asyncio.timeout(12):
                     await self.connect()
                     return await self.find(query)
             except FloodWaitError as exc:
@@ -96,7 +129,7 @@ class LiveSearch:
                 LOG.warning("Telegram приостановил поиск на %d с", exc.seconds)
             except Exception as exc:
                 LOG.warning("Поиск музыки недоступен (%s)", type(exc).__name__)
-                self.retry_at = time.monotonic() + 5
+                self.retry_at = max(self.retry_at, time.monotonic() + 5)
             return None
 
     async def find(self, query: str) -> list[Source]:
@@ -106,6 +139,7 @@ class LiveSearch:
         from telethon.tl.types import InputMessagesFilterMusic, InputPeerEmpty
 
         hits: dict[str, Source] = {}
+        deadline = time.monotonic() + 9
         try:
             result = await self.client(SearchGlobalRequest(
                 q=query, filter=InputMessagesFilterMusic(), broadcasts_only=True,
@@ -121,37 +155,83 @@ class LiveSearch:
             raise
         except RPCError:
             LOG.info("Общий поиск недоступен, пробуем публичные каналы")
-        if not hits:
-            channels: list[Any] = []
-            term = max(query.split(), key=len)
+        def enough() -> bool:
+            return any(
+                exact_song(query, row.performer, row.title) for row in hits.values()
+            )
+
+        parts = re.findall(r"[^\W_]+", query)
+        term = max(parts, key=len, default=query)
+        channels: dict[str, Any] = {}
+        for phrase in dict.fromkeys((query, term)):
+            if enough() or len(channels) >= 6 or time.monotonic() >= deadline:
+                break
             try:
-                result = await self.client(SearchRequest(q=term, limit=10))
+                result = await self.client(SearchRequest(q=phrase, limit=20))
                 ids = {getattr(peer, "channel_id", None) for peer in result.results}
-                channels = [
-                    c for c in result.chats if c.id in ids and getattr(c, "broadcast", False)
-                    and c.username and not (c.noforwards or c.scam or c.fake or c.restricted)
-                ][:2]
+                for ch in result.chats:
+                    if ch.id in ids and public_channel(ch):
+                        channels[ch.username.lower()] = ch
+                        if len(channels) == 6:
+                            break
             except FloodWaitError:
                 raise
             except RPCError:
-                LOG.info("Поиск каналов недоступен")
-            for peer in [*channels, *FALLBACK]:
-                try:
-                    ch = await self.client.get_entity(peer) if isinstance(peer, str) else peer
-                    if not getattr(ch, "broadcast", False) or not ch.username or ch.noforwards:
-                        continue
-                    async for msg in self.client.iter_messages(
-                        ch, limit=30, search=term, filter=InputMessagesFilterMusic(),
-                    ):
-                        if row := candidate(ch, msg, query):
-                            hits.setdefault(row.key, row)
-                except FloodWaitError:
-                    raise
-                except (RPCError, ValueError):
-                    continue
-                if hits:
-                    break
-        return list(hits.values())[:8]
+                continue
+
+        for handle in fallback_handles(query):
+            channels.setdefault(handle.lower(), handle)
+
+        async def scan(peer: Any) -> list[Source]:
+            try:
+                ch = peer
+                if isinstance(peer, str):
+                    expires, ch = self.peers.get(peer, (0.0, None))
+                    if expires < time.monotonic():
+                        ch = await self.client.get_entity(peer)
+                        self.peers[peer] = (time.monotonic() + 300, ch)
+                if not public_channel(ch):
+                    return []
+                rows = []
+                async for msg in self.client.iter_messages(
+                    ch, limit=45, search=term, filter=InputMessagesFilterMusic(),
+                ):
+                    if item := candidate(ch, msg, query):
+                        rows.append(item)
+                return rows
+            except FloodWaitError:
+                raise
+            except (RPCError, ValueError):
+                return []
+
+        peers_to_scan = list(channels.values())[:CHANNEL_LIMIT]
+        # Две операции за раз, по истечении бюджета возвращаем уже найденное.
+        for i in range(0, len(peers_to_scan), 2):
+            if enough() or time.monotonic() >= deadline:
+                break
+            try:
+                async with asyncio.timeout_at(deadline):
+                    batches = await asyncio.gather(
+                        *(scan(p) for p in peers_to_scan[i:i+2]), return_exceptions=True,
+                    )
+            except TimeoutError:
+                break
+            for batch in batches:
+                if isinstance(batch, FloodWaitError):
+                    self.retry_at = max(self.retry_at, time.monotonic() + batch.seconds)
+                elif isinstance(batch, BaseException):
+                    raise batch
+                else:
+                    for row in batch:
+                        hits.setdefault(row.key, row)
+            if time.monotonic() < self.retry_at:
+                if not hits:
+                    raise RuntimeError("Telegram cooldown")
+                break
+        ranked = sorted(hits.values(), key=lambda r: (
+            not exact_song(query, r.performer, r.title), len(r.key),
+        ))
+        return ranked[:RESULT_LIMIT]
 
 
 live = LiveSearch()

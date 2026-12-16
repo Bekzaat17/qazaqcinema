@@ -9,13 +9,14 @@ import TrackRow from "./TrackRow";
 
 interface Props {
   query: string;
+  related: boolean;
   busy: boolean;
   onMore: (track: Track) => void;
   onSend: (tracks: Track[]) => void;
   onRequest: (query: string) => void;
 }
 
-export default function ExternalSongs({ query, busy, onMore, onSend, onRequest }: Props) {
+export default function ExternalSongs({ query, related, busy, onMore, onSend, onRequest }: Props) {
   const [hits, setHits] = useState<SongHit[] | null>(null);
   const [saved, setSaved] = useState<Record<string, Track>>({});
   const [pending, setPending] = useState("");
@@ -94,7 +95,7 @@ export default function ExternalSongs({ query, busy, onMore, onSend, onRequest }
     {error ? <div role="alert" className="p-4 text-center text-sm text-muted">
       {error} <button className="font-semibold text-music" disabled={!!pending}
         onClick={() => setRetry((n) => n + 1)}>Қайталау</button>
-    </div> : !hits.length && <div className="p-5 text-center text-muted">
+    </div> : !hits.length && !related && <div className="p-5 text-center text-muted">
       <SearchX className="mx-auto mb-3" /> «{query}» әзірге жоқ
     </div>}
     <button onClick={() => onRequest(query)} className="mt-3 w-full rounded-2xl bg-elevated px-4 py-3 text-sm font-semibold text-text">
