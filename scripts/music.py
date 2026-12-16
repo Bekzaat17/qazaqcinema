@@ -73,50 +73,51 @@ async def connect(login=False):
         raise
 
 
-async def _music_reply(chat, message):
-    # В этот же чат приходят чеки и обращения. Не трогаем их и продолжаем ждать.
+async def music_archive(client, bot):
+    config = json.loads((HOME / "config.json").read_text())
+    channel_id = config.get("archive_channel_id")
+    if not isinstance(channel_id, int) or not str(channel_id).startswith("-100"):
+        raise ValueError("Укажите archive_channel_id музыкального канала в .music/config.json")
+    channel = await client.get_entity(channel_id)
+    if (not getattr(channel, "broadcast", False) or channel.username
+            or int(f"-100{channel.id}") != channel_id
+            or not (channel.creator or getattr(channel.admin_rights, "post_messages", False))):
+        raise ValueError("Нужен приватный музыкальный канал с правом публикации")
+    rights = await client.get_permissions(channel, bot)
+    if not rights.is_admin or not rights.edit_messages:
+        raise ValueError("Боту нужно право редактировать публикации в архиве")
+    return channel
+
+
+async def wait_for_confirmation(client, channel, message):
     while True:
-        reply = await chat.get_response(message)
-        text = reply.raw_text or ""
-        if text.startswith(("✅ Каталогқа қосылды:", "👌 Бұл ән каталогта бар")):
-            return reply
-        if text.startswith(("Бүгінге жеткілікті", "Бұл ән каталогтан", "Бұл аудио тым қысқа")):
-            raise ValueError(f"Бот не подтвердил приём. Проверьте чат @{BOT}")
-
-
-async def wait_for_confirmation(client, bot, chat, message):
-    """Ждём реакцию на конкретный файл или ответ предыдущей версии бота."""
-    response = asyncio.create_task(_music_reply(chat, message))
-    try:
-        while True:
-            done, _ = await asyncio.wait({response}, timeout=3)
-            if done:
-                return response.result()
-            current = await client.get_messages(bot, ids=message.id)
-            if current and current.reactions and any(
-                getattr(item.reaction, "emoticon", None) == "👍"
-                and item.count > int(item.chosen_order is not None)
-                for item in current.reactions.results
-            ):
-                return None
-    finally:
-        response.cancel()
-        await asyncio.gather(response, return_exceptions=True)
+        await asyncio.sleep(3)
+        current = await client.get_messages(channel, ids=message.id)
+        if not current or not current.audio or current.audio.id != message.audio.id:
+            raise ValueError("Публикация архива изменилась")
+        caption = current.raw_text or ""
+        status = caption.split("\n")[-1]
+        if re.fullmatch(r"#u[0-9]+ #qzok", status):
+            return
+        if status.startswith("#qzerror"):
+            raise ValueError(f"Ошибка импорта в архиве, пост {message.id} ({status})")
 
 
 async def send_audio(client, bot, path, track, seconds):
     from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeFilename
 
+    channel = await music_archive(client, bot)
     artist, title = track
-    async with client.conversation(bot, timeout=90) as chat:
-        message = await chat.send_file(
-            str(path), silent=True, mime_type="audio/mpeg", attributes=[
-                DocumentAttributeAudio(duration=seconds, performer=artist, title=title),
-                DocumentAttributeFilename("qazaqmusic-import.mp3"),
-            ],
-        )
-        await asyncio.wait_for(wait_for_confirmation(client, bot, chat, message), 90)
-        return message.id
+    message = await client.send_file(
+        channel, str(path), silent=True, caption="#qzimport", parse_mode=None,
+        mime_type="audio/mpeg", attributes=[
+            DocumentAttributeAudio(duration=seconds, performer=artist, title=title),
+            DocumentAttributeFilename("qazaqmusic-import.mp3"),
+        ],
+    )
+    logger.info("Пост архива %s, ожидаю подтверждение каталога", message.id)
+    await asyncio.wait_for(wait_for_confirmation(client, channel, message), 90)
+    return message.id
 
 
 def validate(path):
@@ -165,7 +166,7 @@ def main():
     for row in sources:
         name = row["file"]
         url = urlsplit(row["url"])
-        if (name not in tracks or name in seen or not (row["rights"] or "").strip()
+        if (name not in tracks or name in seen
                 or url.scheme != "https" or url.hostname not in config["hosts"]
                 or url.username is not None or url.port not in (None, 443)):
             raise ValueError(f"Проверьте строку {len(seen) + 2} в sources.csv")
@@ -210,6 +211,9 @@ async def run(args, tracks, sources):
         ):
             client, bot = await connect(args.action == "login")
             if args.action in ("login", "check"):
+                if args.action == "check":
+                    channel = await music_archive(client, bot)
+                    logger.info("Музыкальный архив %s доступен", channel.title)
                 logger.info("Telegram подключён, найден @%s", BOT)
                 return
         if not sources:
@@ -253,4 +257,4 @@ if __name__ == "__main__":
     except (ValueError, OSError) as exc:
         sys.exit(str(exc))
     except Exception as exc:
-        sys.exit(f"Ошибка {type(exc).__name__}. Проверьте вход и последние сообщения бота.")
+        sys.exit(f"Ошибка {type(exc).__name__}. Проверьте вход и посты музыкального архива.")

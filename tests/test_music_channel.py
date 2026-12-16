@@ -67,3 +67,37 @@ async def test_import_reaction(monkeypatch):
     await _confirm_audio(message, AppConfig(), result, upload, AsyncMock())
     assert answer.await_count == 2
     assert react.await_count == 2
+
+
+async def test_direct_archive(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.bot.handlers.music import IngestOutcome, IngestResult, _archive_import
+
+    monkeypatch.setenv("BOT_MUSIC_CHANNEL_ID", "-10042")
+    monkeypatch.setenv("BOT_MUSIC_IMPORT_USER_ID", "0")
+    monkeypatch.setenv("BOT_ADMIN_USER_IDS", "42")
+    config = AppConfig()
+    post = Message.model_validate({
+        "message_id": 99, "date": 1700000000, "chat": {"id": -10042, "type": "channel"},
+        "caption": "#qzimport",
+        "audio": {"file_id": "a", "file_unique_id": "b", "duration": 210,
+                  "file_name": "qazaqmusic-import.mp3",
+                  "performer": "Sadraddin", "title": "Аэропорт"},
+    })
+    edit = AsyncMock()
+    monkeypatch.setattr(Message, "edit_caption", edit)
+    users, catalog, limiter = AsyncMock(), AsyncMock(), AsyncMock()
+    catalog.ingest.return_value = IngestResult(IngestOutcome.ADDED)
+    await _archive_import(post, config, users, catalog, limiter)
+    assert catalog.ingest.await_args.kwargs == {"archive_id": 99}
+    assert catalog.ingest.await_args.args[1] == 42
+    assert edit.await_args.kwargs["caption"].endswith("#u42 #qzok")
+    for caption in (None, "A — B\n#u42", "#u42 #qzok"):
+        await _archive_import(post.model_copy(update={"caption": caption}),
+                              config, users, catalog, limiter)
+    edit.assert_awaited_once()
+    limiter.hit.return_value = False
+    await _archive_import(post, config, users, catalog, limiter)
+    assert edit.await_args.kwargs["caption"].endswith("#qzerror limit")
+    catalog.ingest.assert_awaited_once()

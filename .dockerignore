@@ -19,3 +19,5 @@ web/            # у фронта свой образ (web/Dockerfile) со св
 !.env.example
 
 .music/
+
+MusicImport/

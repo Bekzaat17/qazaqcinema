@@ -84,38 +84,48 @@ async def test_telegram_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
 
 
 async def test_mac_confirmation(monkeypatch):
-    import asyncio
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import AsyncMock
 
     from scripts import music
 
     client = AsyncMock()
-    chat = Mock()
-    message = SimpleNamespace(id=55)
-    response = asyncio.get_running_loop().create_future()
-    chat.get_response.return_value = response
-    own = SimpleNamespace(reaction=SimpleNamespace(emoticon="👍"), count=1, chosen_order=0)
-    bot = SimpleNamespace(reaction=own.reaction, count=1, chosen_order=None)
+    channel = object()
+    audio = SimpleNamespace(id=77)
+    message = SimpleNamespace(id=55, audio=audio, raw_text="#qzimport")
+    monkeypatch.setattr(music.asyncio, "sleep", AsyncMock())
     client.get_messages.side_effect = [
-        SimpleNamespace(reactions=SimpleNamespace(results=[item])) for item in (own, bot)
+        message, SimpleNamespace(audio=audio, raw_text="A — B\n#u42 #qzok"),
+        SimpleNamespace(audio=audio, raw_text="A — B\n#qzerror limit"),
+        SimpleNamespace(audio=SimpleNamespace(id=78), raw_text="A — B\n#u42 #qzok"),
     ]
-    with monkeypatch.context() as m:
-        async def poll(*args, **kwargs):
-            await asyncio.sleep(0)
-            return set(), {response}
-
-        m.setattr(asyncio, "wait", poll)
-        await music.wait_for_confirmation(client, music.BOT, chat, message)
-    assert response.cancelled()
+    await music.wait_for_confirmation(client, channel, message)
     assert client.get_messages.await_count == 2
-    client.get_messages.assert_awaited_with(music.BOT, ids=55)
-    chat.get_response = AsyncMock(side_effect=[
-        SimpleNamespace(raw_text="Чек №12"), SimpleNamespace(raw_text="Обращение"),
-        SimpleNamespace(raw_text="✅ Каталогқа қосылды: A — B"),
-    ])
-    await music.wait_for_confirmation(client, music.BOT, chat, message)
-    assert chat.get_response.await_count == 3
-    chat.get_response = AsyncMock(return_value=SimpleNamespace(raw_text="Бұл аудио тым қысқа"))
+    client.get_messages.assert_awaited_with(channel, ids=55)
+    with pytest.raises(ValueError, match="limit"):
+        await music.wait_for_confirmation(client, channel, message)
+    with pytest.raises(ValueError, match="изменилась"):
+        await music.wait_for_confirmation(client, channel, message)
+
+
+async def test_archive_destination(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from scripts import music
+
+    monkeypatch.setattr(music, "HOME", tmp_path)
+    client = AsyncMock()
+    channel = SimpleNamespace(id=42, broadcast=True, username=None, creator=True)
+    client.get_entity.return_value = channel
+    client.get_permissions.return_value = SimpleNamespace(is_admin=True, edit_messages=True)
+    config = tmp_path / "config.json"
+    config.write_text("{}")
     with pytest.raises(ValueError):
-        await music.wait_for_confirmation(client, music.BOT, chat, message)
+        await music.music_archive(client, music.BOT)
+    config.write_text('{"archive_channel_id":-10042}')
+    assert await music.music_archive(client, music.BOT) is channel
+    channel.username = "public"
+    with pytest.raises(ValueError):
+        await music.music_archive(client, music.BOT)
+    client.send_file.assert_not_called()

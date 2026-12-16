@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QazaqMusic • Чарты Казахстана</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101017;color:#f7f5ff;font:15px/1.45 system-ui}
+main{max-width:1200px;margin:auto;padding:4vw}b{color:#fff}h1{font-size:clamp(28px,4.8vw,58px);line-height:1.1;margin:12px 0}
+strong{color:#c6abff;letter-spacing:2px}p,small{color:#b7b4c8}section{display:flex;gap:10px;flex-wrap:wrap;margin:24px 0 12px}
+input,select{background:#232333;border:1px solid #424058;color:#fff;padding:13px;border-radius:12px;font:inherit;max-width:100%}
+input{flex:1;min-width:200px}div{overflow:auto}table{border-collapse:collapse;text-align:left;width:100%;margin:16px 0}
+td,th{padding:14px 10px;border-bottom:1px solid #292837;vertical-align:middle}
+th{font-size:12px;letter-spacing:.4px;text-transform:uppercase;color:#9996ae}
+td{font-size:14px;color:#bcbad0}td:nth-child(2){min-width:210px}td:first-child{font-variant-numeric:tabular-nums;color:#8e8aa4}
+td:last-child{font-size:13px}a{color:#9fe6d0;text-decoration:none;font-weight:600;white-space:nowrap}
+tr[data-link="0"] a{color:#c7b1fa}tbody tr:hover{background:#1b1a29}a:hover{text-decoration:underline}
+</style>
+<main><strong>QAZAQMUSIC / KZ</strong><h1>Чарты Казахстана</h1>
+<p>{{count}} треков · {{links}} прямых ссылок на страницы песен · {{possible}} версий для сверки · {{audio}} найденных MP3</p>
+<section><input id="query" type="search" placeholder="Исполнитель или песня" aria-label="Поиск">
+<select id="mix" aria-label="Плейлист"><option value="">Все плейлисты</option>{{options}}</select>
+<select id="kind" aria-label="Тип ссылки"><option value="">Все ссылки</option><option value="link">Страницы песен</option><option value="possible">Сверить версию</option><option value="audio">Найденные MP3</option><option value="search">Только поиск</option></select></section>
+<small id="total"></small>
+<div><table><thead><tr><th>№</th><th>Трек / исполнитель</th><th>Плейлисты</th><th>Ссылка</th><th>Для бота</th></tr></thead>
+<tbody>{{rows}}</tbody></table></div></main>
+<script>
+const $=id=>document.getElementById(id), rows=Array.from(document.querySelectorAll("tbody tr"));
+function filter(){
+ let count=0;
+ const q=$("query").value.toLowerCase().trim(),m=$("mix").value,k=$("kind").value;
+ for(const r of rows){
+  const match=!k||(k==="search"?r.dataset.link==="0"&&r.dataset.possible==="0":r.dataset[k]==="1");
+  r.hidden=!(match&&(!m||r.dataset.tags.split(" · ").includes(m))&&r.cells[1].textContent.toLowerCase().includes(q));
+  if(!r.hidden)count++;
+ }
+ $("total").textContent="Показано "+count+" из "+rows.length;
+}
+document.addEventListener("input",filter);filter();
+</script></html>

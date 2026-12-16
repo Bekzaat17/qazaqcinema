@@ -115,6 +115,46 @@ def channel_upload(message: Message, config: AppConfig) -> AudioUpload | None:
     return upload if track_key(name.performer, name.title) in CHART_KEYS else None
 
 
+async def _archive_import(
+    message: Message, config: AppConfig, users: UserRepository, music: MusicCatalogService,
+    limiter: RateLimiter,
+) -> None:
+    """Обрабатываем только помеченные загрузки с Mac, никогда не копируем их повторно."""
+    bot = config.bot
+    if (
+        message.chat.type != ChatType.CHANNEL
+        or not bot.music_channel_id
+        or message.chat.id != bot.music_channel_id
+        or message.chat.username
+        or message.forward_origin
+        or message.caption != "#qzimport"
+        or not message.audio
+        or message.audio.file_name != "qazaqmusic-import.mp3"
+    ):
+        return
+    admin = bot.music_import_user_id
+    if not admin and len(bot.admin_user_ids) == 1:
+        admin = bot.admin_user_ids[0]
+    upload = _upload(message)
+    if upload is None:
+        return
+    name = track_name(upload)
+    label = f"{name.performer} — {name.title}"[:450]
+    if not is_admin(admin, bot.admin_user_ids) or await users.get(admin) is None:
+        status = "#qzerror admin"
+    elif track_key(name.performer, name.title) not in CHART_KEYS:
+        status = "#qzerror chart"
+    elif not await limiter.hit(f"music_upload:{admin}", _UPLOADS_PER_DAY, 86400):
+        status = "#qzerror limit"
+    else:
+        result = await music.ingest(upload, admin, datetime.now(UTC), archive_id=message.message_id)
+        if result.outcome in (IngestOutcome.ADDED, IngestOutcome.EXISTING):
+            status = f"#u{admin} #qzok"
+        else:
+            status = f"#qzerror {result.outcome.value}"
+    await message.edit_caption(caption=f"{label}\n{status}", parse_mode=None)
+
+
 @router.channel_post(F.audio)
 @inject
 async def receive_channel_audio(
@@ -122,7 +162,11 @@ async def receive_channel_audio(
     config: FromDishka[AppConfig],
     users: FromDishka[UserRepository],
     music: FromDishka[MusicCatalogService],
+    limiter: FromDishka[RateLimiter],
 ) -> None:
+    if message.chat.id == config.bot.music_channel_id:
+        await _archive_import(message, config, users, music, limiter)
+        return
     upload = channel_upload(message, config)
     if upload is None:
         return

@@ -34,3 +34,5 @@ web/*.tsbuildinfo
 .vscode/
 
 /.music/
+
+/MusicImport/

@@ -4,13 +4,8 @@ import csv
 from pathlib import Path
 
 from app.domain.music.collections import MIXES, Collection, CollectionKind
+from app.domain.music.mix_data import CHART_SOURCES
 from app.domain.music.track import track_key
-
-_SOURCES = (
-    ("charts/apple_s/kz", "apple_kz", "Apple Music KZ", "Қазақстан чартынан таңдалған әндер"),
-    ("charts/shazam/kz", "shazam_kz", "Shazam KZ", "Қазақстанда іздеген әуендер"),
-    ("youtube/insights/kz_stats", "youtube_kz", "YouTube KZ", "Әр жылдағы Қазақстан хиттері"),
-)
 
 
 def _load() -> tuple[Collection, ...]:
@@ -18,7 +13,7 @@ def _load() -> tuple[Collection, ...]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
     result = []
-    for source, slug, title, subtitle in _SOURCES:
+    for source, slug, title, subtitle in CHART_SOURCES:
         keys = tuple(
             track_key(row["performer"], row["title"]) for row in rows
             if row["source"] == f"https://kworb.net/{source}.html"
