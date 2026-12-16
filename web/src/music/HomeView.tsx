@@ -2,9 +2,9 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 
-import { AudioLines, Crown, Disc3, Globe2, Headphones, Heart, Mic2, MoonStar, PartyPopper, Radio, Flame, Loader2, Music2, Plus, Search, SearchX, Send, Sparkles, Trophy, TrendingUp, Users, X, type LucideIcon } from "../ui-kit/adapters/icons";
+import { AudioLines, Crown, Disc3, Globe2, Headphones, Heart, Mic2, MoonStar, PartyPopper, Radio, Flame, Loader2, Music2, Plus, Search, SearchX, Sparkles, Trophy, TrendingUp, Users, X, type LucideIcon } from "../ui-kit/adapters/icons";
 
-import { openBotChat } from "../lib/telegram";
+import ExternalSongs from "./components/ExternalSongs";
 
 import { musicApi, type Collection, type MusicHome, type Playlist, type Track } from "./api";
 import PlaylistCover from "./components/PlaylistCover";
@@ -52,7 +52,7 @@ const DEBOUNCE_MS = 350;
 const SHELF_SHOWN = 8;
 
 function useTrackSearch(query: string) {
-  const [results, setResults] = useState<Track[] | null>(null);
+  const [results, setResults] = useState<Track[] | null | "error">(null);
   useEffect(() => {
     const text = query.trim();
     if (!text) {
@@ -64,7 +64,7 @@ function useTrackSearch(query: string) {
     const timer = setTimeout(() => {
       musicApi.tracks({ q: text, limit: 50 }).then(
         (found) => alive && setResults(found),
-        () => alive && setResults([]),
+        () => alive && setResults("error"),
       );
     }, DEBOUNCE_MS);
     return () => {
@@ -134,28 +134,17 @@ export default function HomeView(props: HomeViewProps) {
         <div className="px-2 pt-2">
           {results === null ? (
             <div className="flex justify-center py-10 text-muted"><Loader2 className="ui-spinner" /></div>
+          ) : results === "error" ? (
+            <p role="alert" className="py-10 text-center text-muted">Іздеу сәтсіз аяқталды. Қайта көріңіз.</p>
           ) : results.length ? (
             <TrackList tracks={results} busy={busy} onSend={onSend} onMore={onMore} />
+          ) : query.trim().length >= 3 && query.trim().length <= 120 ? (
+            <ExternalSongs key={query.trim()} query={query.trim()} busy={busy}
+              onMore={onMore} onSend={onSend} onRequest={onRequest} />
           ) : (
-            <div className="px-4 py-10 text-center">
-              <SearchX size={36} className="mx-auto text-faint" />
-              <p className="mt-3 text-[15px] font-semibold text-text">«{query.trim()}» әзірге жоқ</p>
-              {/* Короткая дорога «не нашёл → нашёл → добавил»: Mini App не видит чатов
-                  человека, поэтому песню он находит в Telegram сам и пересылает боту. */}
-              <ol className="mt-4 space-y-2 rounded-2xl border border-white/5 bg-surface p-3 text-left text-[13px] leading-relaxed text-muted">
-                <li><span className="mr-1.5 font-bold text-music">1.</span>Telegram-да іздеңіз: іздеу жолына ән атын жазып, <b className="text-text">«Музыка»</b> бөлімін ашыңыз.</li>
-                <li><span className="mr-1.5 font-bold text-music">2.</span>Тапқан әнді ботқа <b className="text-text">қайта жіберіңіз</b> (forward).</li>
-                <li><span className="mr-1.5 font-bold text-music">3.</span>Осында оралыңыз — ән іздеуде және «Менің музыкам» бөлімінде тұрады.</li>
-              </ol>
-              <div className="mt-4 flex flex-col gap-2">
-                <button onClick={() => openBotChat()} className="qm-gradient flex items-center justify-center gap-2 rounded-2xl px-4 py-3 text-[15px] font-bold text-white active:scale-[0.98]">
-                  <Send size={17} /> Ботты ашу
-                </button>
-                <button onClick={() => onRequest(query.trim())} className="rounded-2xl bg-elevated px-4 py-3 text-[15px] font-semibold text-text active:scale-[0.98]">
-                  Таппадым — сұраныс қалдыру
-                </button>
-              </div>
-              <p className="mt-2 text-[12px] text-faint">Сұраныс қалдырсаңыз, ән қосылғанда бот сізге хабарлайды.</p>
+            <div className="py-10 text-center text-muted">
+              <SearchX size={32} className="mx-auto mb-3" />
+              Әннің не орындаушының атын нақтылап жазыңыз.
             </div>
           )}
         </div>

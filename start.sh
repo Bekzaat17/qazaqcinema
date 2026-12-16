@@ -8,6 +8,7 @@
 #   ./start.sh dev          # то же самое явно
 #   ./start.sh prod         # те же контейнеры, env = .env.prod
 #   ./start.sh test         # ruff + mypy + pytest В КОНТЕЙНЕРЕ (env = .env.test, изолированная БД)
+#   ./start.sh music-login # вход Telegram для поиска в публичных каналах
 #   ./start.sh migrate      # применить миграции (alembic upgrade head) и выйти
 #   ./start.sh seed         # залить контент канала (content/*.yaml → БД + картинки в том uploads)
 #   ./start.sh thumbs       # дорисовать мелкие копии постеров (разовый догон старых)
@@ -109,6 +110,12 @@ case "$MODE" in
     info "ruff + mypy + pytest (в контейнере, БД $test_db)…"
     dc .env.test run --rm --build test
     info "Тесты прошли. (Стек не гасил; ./start.sh down чтобы остановить.)"
+    ;;
+
+  music-login)
+    ef="$(default_env)"
+    if [ -f .env.prod ]; then ef=.env.prod; fi
+    dc "$ef" exec api python -m app.tools.music_login
     ;;
 
   migrate)

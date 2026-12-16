@@ -1,0 +1,114 @@
+"""Короткоживущие результаты поиска. В запросе добавления клиент передаёт только ID."""
+import hashlib
+import secrets
+from datetime import UTC, datetime
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
+from dishka.integrations.fastapi import DishkaRoute, FromDishka
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, TypeAdapter
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps.auth import get_current_user
+from app.api.deps.rate_limit import rate_limit
+from app.api.schemas.music import TrackOut
+from app.application.ports.lock import Lock
+from app.application.ports.music import TrackRepository
+from app.application.ports.rate_limit import RateLimiter
+from app.application.services.music_catalog_service import IngestOutcome, MusicCatalogService
+from app.application.services.music_library_service import MusicLibraryService
+from app.config.settings import AppConfig
+from app.domain.entities.user import User
+from app.domain.music.search import fold
+from app.infrastructure.telegram.live_music import Source, discard_copy, import_post, live
+
+router = APIRouter(prefix="/api/music/external", tags=["music"], route_class=DishkaRoute)
+_rows = TypeAdapter(list[Source])
+
+
+class Hit(BaseModel):
+    id: str
+    performer: str
+    title: str
+    duration_sec: int
+    size: int
+
+
+@router.get("", dependencies=[Depends(rate_limit(90, 60, "source_search"))])
+async def search(
+    session: FromDishka[AsyncSession], limiter: FromDishka[RateLimiter],
+    redis: FromDishka[Redis], music: FromDishka[MusicCatalogService],
+    q: str = Query(min_length=3, max_length=120), user: User = Depends(get_current_user),
+) -> list[Hit]:
+    query = " ".join(q.split())
+    if len(fold(query)) < 3:
+        return []
+    if not await limiter.hit(f"source_read:{user.telegram_id}", 15, 60):
+        raise HTTPException(429, "too_many_requests")
+    if await music.search(query, 1, 0):
+        return []
+    await session.commit()
+    key = "qm:query:" + hashlib.sha256(query.casefold().encode()).hexdigest()
+    cached = await redis.get(key)
+    if cached:
+        rows = _rows.validate_json(cached)
+    else:
+        if not await limiter.hit("source_live:global", 20, 60):
+            raise HTTPException(429, "search_busy")
+        result = await live.search(query)
+        if result is None:
+            raise HTTPException(503, "search_unavailable")
+        rows = result
+        await redis.set(key, _rows.dump_json(rows), ex=120)
+    hits = []
+    async with redis.pipeline(transaction=False) as pipe:
+        for source in rows:
+            uid = secrets.token_hex(16)
+            pipe.set(f"qm:hit:{user.telegram_id}:{uid}", source.model_dump_json(), ex=600)
+            hits.append(Hit(id=uid, **source.model_dump()))
+        await pipe.execute()
+    return hits
+
+
+@router.post("/{uid}/add", dependencies=[Depends(rate_limit(30, 60, "source_import"))])
+async def add(
+    uid: str, redis: FromDishka[Redis], config: FromDishka[AppConfig],
+    session: FromDishka[AsyncSession],
+    limiter: FromDishka[RateLimiter], lock: FromDishka[Lock], bot: FromDishka[Bot],
+    tracks: FromDishka[TrackRepository], library: FromDishka[MusicLibraryService],
+    music: FromDishka[MusicCatalogService], user: User = Depends(get_current_user),
+) -> TrackOut:
+    now = datetime.now(UTC)
+    if len(uid) != 32 or not await limiter.hit(f"source_add:{user.telegram_id}", 8, 60):
+        raise HTTPException(429, "too_many_requests")
+    raw = await redis.get(f"qm:hit:{user.telegram_id}:{uid}")
+    if not raw:
+        raise HTTPException(404, "source_expired")
+    source = Source.model_validate_json(raw)
+    existing = await tracks.find_duplicate(source.key, source.duration_sec)
+    if existing and existing.id is not None:
+        if not await library.save(user.telegram_id, existing.id, now):
+            raise HTTPException(404, "track_not_found")
+        return TrackOut.from_domain(existing)
+    if not await lock.acquire(f"source_add:{source.key}", 45):
+        raise HTTPException(409, "import_busy")
+    if not await limiter.hit(f"music_upload:{user.telegram_id}", 300, 86400):
+        raise HTTPException(429, "upload_limit")
+    archive = config.bot.music_channel_id
+    # Не удерживаем соединение с БД во время сетевого запроса в Telegram.
+    await session.commit()
+    try:
+        imported = await import_post(bot, archive, source)
+    except TelegramAPIError as exc:
+        raise HTTPException(503, "telegram_unavailable") from exc
+    if not imported:
+        raise HTTPException(410, "source_changed")
+    upload, post_id = imported
+    result = await music.ingest(upload, user.telegram_id, now, archive_id=post_id)
+    if result.outcome != IngestOutcome.ADDED:
+        await discard_copy(bot, archive, post_id)
+    if result.outcome not in (IngestOutcome.ADDED, IngestOutcome.EXISTING) or not result.track:
+        raise HTTPException(410, "track_unavailable")
+    return TrackOut.from_domain(result.track)

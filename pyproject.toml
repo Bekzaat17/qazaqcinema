@@ -10,6 +10,7 @@ authors = [{ name = "beka" }]
 dependencies = [
     # --- bot ---
     "aiogram>=3.13,<4",
+    "Telethon==1.46.0",
     # --- api ---
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
@@ -126,7 +127,7 @@ show_error_codes = true
 exclude = ["migrations/"]
 
 [[tool.mypy.overrides]]
-module = ["apscheduler.*"]
+module = ["apscheduler.*", "telethon.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------

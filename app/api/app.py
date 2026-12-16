@@ -23,12 +23,14 @@ from app.api.routers import (
     me,
     music,
     music_seo,
+    music_sources,
     payments,
     public_seo,
     support,
 )
 from app.config.settings import load_config
 from app.infrastructure.di.providers import build_container
+from app.infrastructure.telegram.live_music import live
 
 _log = logging.getLogger("qazaqcinema.api")
 
@@ -47,6 +49,7 @@ async def _ping_redis(container: AsyncContainer) -> None:
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     await _ping_redis(app.state.dishka_container)
     yield
+    await live.close()
     await app.state.dishka_container.close()
 
 
@@ -69,6 +72,7 @@ def create_app(container: AsyncContainer | None = None) -> FastAPI:
     app.include_router(support.router)
     app.include_router(health.router)
     app.include_router(music.router)
+    app.include_router(music_sources.router)
     # Публичные SSR-страницы для SEO (/m/<slug>, /catalog, /sitemap.xml, /robots.txt).
     # Без /api-префикса и без авторизации — их отдаёт поисковикам сам бэкенд (Caddy
     # проксирует эти пути на api ДО SPA-фолбэка).

@@ -58,6 +58,18 @@ export function mockMusic(path: string, url: URL, init?: RequestInit): { handled
     };
     return { handled: true, data: home };
   }
+  if (path === "/api/music/external") {
+    const q = url.searchParams.get("q")?.toLowerCase() ?? "";
+    return { handled: true, data: "demo тест".includes(q) ? [
+      { id: "demo", title: "Demo", performer: "Тест", duration_sec: 216, size: 6400000 },
+    ] : [] };
+  }
+  if (path === "/api/music/external/demo/add") {
+    const track = { ...TRACKS[0], id: 99, title: "Demo", performer: "Тест", duration_sec: 216 };
+    if (!TRACKS.some((t) => t.id === track.id)) TRACKS.push(track);
+    LIBRARY.add(track.id);
+    return { handled: true, data: track };
+  }
   if (path === "/api/music/tracks") {
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     return { handled: true, data: TRACKS.filter((t) => `${t.performer} ${t.title}`.toLowerCase().includes(q)) };

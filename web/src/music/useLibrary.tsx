@@ -11,6 +11,7 @@ import { musicApi } from "./api";
 
 interface LibraryValue {
   has: (trackId: number) => boolean;
+  markSaved: (trackId: number) => void;
   toggle: (trackId: number) => boolean;
   /** Растёт на каждое изменение — экран «Менің музыкам» по нему перечитывает список. */
   version: number;
@@ -63,9 +64,15 @@ export function LibraryProvider({ enabled, children }: { enabled: boolean; child
     [apply],
   );
 
+  const markSaved = useCallback((id: number) => {
+    if (idsRef.current.has(id)) return;
+    apply(new Set(idsRef.current).add(id));
+    setVersion((v) => v + 1);
+  }, [apply]);
+
   const value = useMemo<LibraryValue>(
-    () => ({ has: (trackId) => ids.has(trackId), toggle, version }),
-    [ids, toggle, version],
+    () => ({ has: (trackId) => ids.has(trackId), toggle, markSaved, version }),
+    [ids, toggle, markSaved, version],
   );
   return <LibraryContext.Provider value={value}>{children}</LibraryContext.Provider>;
 }

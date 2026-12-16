@@ -14,6 +14,14 @@ export interface Track {
   saves_count: number;
 }
 
+export interface SongHit {
+  id: string;
+  title: string;
+  performer: string;
+  duration_sec: number;
+  size: number;
+}
+
 export interface MusicRequest {
   query: string;
   votes: number;
@@ -91,6 +99,10 @@ export const musicApi = {
     query.set("limit", String(params.limit ?? 30));
     return request<Track[]>(`${BASE}/tracks?${query}`);
   },
+  external: (query: string, signal: AbortSignal) =>
+    request<SongHit[]>(`${BASE}/external?q=${encodeURIComponent(query)}`, { signal }),
+  importSong: (id: string) =>
+    request<Track>(`${BASE}/external/${id}/add`, { method: "POST" }, { timeoutMs: 30000 }),
   track: (id: number) => request<Track>(`${BASE}/tracks/${id}`),
   trackDetails: (id: number) => request<TrackDetail>(`${BASE}/tracks/${id}/details`),
   artist: (slug: string) => request<Artist>(`${BASE}/artists/${encodeURIComponent(slug)}`),

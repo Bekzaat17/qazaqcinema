@@ -1,0 +1,104 @@
+import { useEffect, useState } from "react";
+import { ApiError } from "../../lib/api";
+import { Download, Heart, Loader2, SearchX } from "../../ui-kit/adapters/icons";
+import { musicApi, type SongHit, type Track } from "../api";
+import { duration } from "../format";
+import { useLibrary } from "../useLibrary";
+import Cover from "./Cover";
+import TrackRow from "./TrackRow";
+
+interface Props {
+  query: string;
+  busy: boolean;
+  onMore: (track: Track) => void;
+  onSend: (tracks: Track[]) => void;
+  onRequest: (query: string) => void;
+}
+
+export default function ExternalSongs({ query, busy, onMore, onSend, onRequest }: Props) {
+  const [hits, setHits] = useState<SongHit[] | null>(null);
+  const [saved, setSaved] = useState<Record<string, Track>>({});
+  const [pending, setPending] = useState("");
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const library = useLibrary();
+
+  useEffect(() => {
+    const abort = new AbortController();
+    setHits(null);
+    setError("");
+    const timer = setTimeout(() => {
+      musicApi.external(query, abort.signal).then(
+        (items) => { if (!abort.signal.aborted) setHits(items); },
+        () => {
+          if (abort.signal.aborted) return;
+          setError("Іздеу уақытша қолжетімсіз.");
+          setHits([]);
+        },
+      );
+    }, 250);
+    return () => { clearTimeout(timer); abort.abort(); };
+  }, [query, retry]);
+
+  async function add(hit: SongHit, send: boolean) {
+    if (busy || pending) return;
+    setPending(hit.id);
+    setError("");
+    try {
+      const track = await musicApi.importSong(hit.id);
+      library.markSaved(track.id);
+      setSaved((prev) => ({ ...prev, [hit.id]: track }));
+      if (send) onSend([track]);
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 429
+        ? "Лимитке жеттіңіз. Кейінірек қайталаңыз."
+        : "Әнді қосу мүмкін болмады. Іздеуді қайталаңыз.");
+    } finally {
+      setPending("");
+    }
+  }
+
+  if (!hits) return <div role="status" className="flex justify-center gap-2 py-10 text-muted">
+    <Loader2 className="ui-spinner" /> Ән іздеп жатырмыз…
+  </div>;
+
+  return <div className="pb-6">
+    {hits.map((hit) => {
+      const track = saved[hit.id];
+      if (track) return <TrackRow key={hit.id} track={track} busy={busy}
+        onPlay={() => onSend([track])} onMore={() => onMore(track)} />;
+      return <div key={hit.id} className="flex items-center gap-2 rounded-2xl px-2 py-1.5">
+        <button className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          disabled={busy || !!pending} onClick={() => void add(hit, true)}
+          aria-label={hit.title + " — Telegram-да тыңдау"}>
+          <Cover title={hit.title} performer={hit.performer} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[15px] font-semibold text-text">{hit.title}</p>
+            <p className="truncate text-[13px] text-muted">{hit.performer}</p>
+            <p className="text-xs text-faint">{duration(hit.duration_sec)} · {(hit.size / 1e6).toFixed(1)} МБ</p>
+          </div>
+        </button>
+        <button className="rounded-full p-2.5 text-music" disabled={busy || !!pending}
+          aria-label="Менің музыкама қосу" onClick={() => void add(hit, false)}>
+          {pending === hit.id ? <Loader2 className="ui-spinner" size={20} /> : <Heart size={20} />}
+        </button>
+        <button className="rounded-full p-2.5 text-text" disabled={busy || !!pending}
+          aria-label="Telegram арқылы жүктеп алу" onClick={() => void add(hit, true)}>
+          <Download size={20} />
+        </button>
+      </div>;
+    })}
+    {hits.length > 0 && <p className="px-3 py-2 text-xs text-muted">
+      Жүктеу үшін әнді Telegram чатыңызға жібереміз.
+    </p>}
+    {error ? <div role="alert" className="p-4 text-center text-sm text-muted">
+      {error} <button className="font-semibold text-music" disabled={!!pending}
+        onClick={() => setRetry((n) => n + 1)}>Қайталау</button>
+    </div> : !hits.length && <div className="p-5 text-center text-muted">
+      <SearchX className="mx-auto mb-3" /> «{query}» әзірге жоқ
+    </div>}
+    <button onClick={() => onRequest(query)} className="mt-3 w-full rounded-2xl bg-elevated px-4 py-3 text-sm font-semibold text-text">
+      Таппадым — сұраныс қалдыру
+    </button>
+  </div>;
+}

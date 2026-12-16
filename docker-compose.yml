@@ -103,6 +103,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
+      - music_search:/var/lib/qzsearch
       - uploads:/app/uploads   # постеры: пишет бот (/add), раздаёт api (StaticFiles)
     restart: unless-stopped
     logging: *default-logging
@@ -222,6 +223,7 @@ services:
 
 volumes:
   pgdata:
+  music_search:
   uploads:
   caddy_data:      # TLS-сертификаты Let's Encrypt + ACME-аккаунт (авто-выпуск/продление Caddy)
   caddy_config:
