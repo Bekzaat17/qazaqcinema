@@ -25,7 +25,6 @@ log = logging.getLogger(__name__)
 WORK = music.ROOT / "MusicImport"
 PLAYLISTS = {s: t for _, s, t, _ in CHART_SOURCES}
 PLAYLISTS.update({s: t for s, t, _, _ in MIX_DATA})
-DAILY_LIMIT = 300
 
 
 def catalog():
@@ -246,13 +245,6 @@ async def batch(args, tracks):
         else:
             sources = read_sources(tracks, args.csv or WORK / "tracks.csv")
         publish = args.action == "publish"
-        if publish:
-            recent = sum(
-                p.stat().st_mtime > time.time() - 86400 for p in music.HOME.glob("*.sent")
-            )
-            args.limit = min(args.limit, max(0, DAILY_LIMIT - recent))
-            if not args.limit:
-                raise ValueError("Локальный лимит за 24 часа исчерпан")
         jobs = queue(
             tracks, sources, args.playlist, args.limit, args.action,
             only_matches=bool(args.channel or args.csv),

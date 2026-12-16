@@ -11,7 +11,6 @@ import logging
 import os
 import subprocess
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -94,11 +93,6 @@ def write_html():
 
 
 async def publish(tracks, found, limit):
-    recent = sum(p.stat().st_mtime > time.time() - 86400 for p in music.HOME.glob("*.sent"))
-    remaining = min(limit, max(0, ci.DAILY_LIMIT - recent))
-    if not remaining:
-        LOG.warning("Дневной лимит исчерпан. Повторите запуск позже.")
-        return 0
     folder = ci.WORK / "AutoMP3"
     folder.mkdir(mode=0o700, exist_ok=True)
     client = bot = None
@@ -133,7 +127,7 @@ async def publish(tracks, found, limit):
                 errors += 1
                 continue
             sent += 1
-            if sent >= remaining:
+            if sent >= limit:
                 break
     finally:
         if client is not None:
@@ -173,10 +167,10 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", action="store_true", help="Только обновить ссылки")
-    parser.add_argument("--limit", type=int, default=ci.DAILY_LIMIT)
+    parser.add_argument("--limit", type=int, default=1000)
     args = parser.parse_args()
-    if not 1 <= args.limit <= ci.DAILY_LIMIT:
-        parser.error("Лимит от 1 до 300")
+    if not 1 <= args.limit <= 1000:
+        parser.error("Лимит от 1 до 1000")
     tracks = ci.catalog()
     ci.init(tracks)
     LOG.info("QazaqMusic · %d треков · %s", len(tracks), "поиск" if args.plan else "автозагрузка")

@@ -87,17 +87,17 @@ async def test_direct_archive(monkeypatch):
     })
     edit = AsyncMock()
     monkeypatch.setattr(Message, "edit_caption", edit)
-    users, catalog, limiter = AsyncMock(), AsyncMock(), AsyncMock()
+    users, catalog = AsyncMock(), AsyncMock()
     catalog.ingest.return_value = IngestResult(IngestOutcome.ADDED)
-    await _archive_import(post, config, users, catalog, limiter)
+    await _archive_import(post, config, users, catalog)
     assert catalog.ingest.await_args.kwargs == {"archive_id": 99}
     assert catalog.ingest.await_args.args[1] == 42
     assert edit.await_args.kwargs["caption"].endswith("#u42 #qzok")
     for caption in (None, "A — B\n#u42", "#u42 #qzok"):
         await _archive_import(post.model_copy(update={"caption": caption}),
-                              config, users, catalog, limiter)
+                              config, users, catalog)
     edit.assert_awaited_once()
-    limiter.hit.return_value = False
-    await _archive_import(post, config, users, catalog, limiter)
-    assert edit.await_args.kwargs["caption"].endswith("#qzerror limit")
+    config.bot.admin_user_ids = []
+    await _archive_import(post, config, users, catalog)
+    assert edit.await_args.kwargs["caption"].endswith("#qzerror admin")
     catalog.ingest.assert_awaited_once()

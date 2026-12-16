@@ -117,7 +117,6 @@ def channel_upload(message: Message, config: AppConfig) -> AudioUpload | None:
 
 async def _archive_import(
     message: Message, config: AppConfig, users: UserRepository, music: MusicCatalogService,
-    limiter: RateLimiter,
 ) -> None:
     """Обрабатываем только помеченные загрузки с Mac, никогда не копируем их повторно."""
     bot = config.bot
@@ -144,8 +143,6 @@ async def _archive_import(
         status = "#qzerror admin"
     elif track_key(name.performer, name.title) not in CHART_KEYS:
         status = "#qzerror chart"
-    elif not await limiter.hit(f"music_upload:{admin}", _UPLOADS_PER_DAY, 86400):
-        status = "#qzerror limit"
     else:
         result = await music.ingest(upload, admin, datetime.now(UTC), archive_id=message.message_id)
         if result.outcome in (IngestOutcome.ADDED, IngestOutcome.EXISTING):
@@ -162,10 +159,9 @@ async def receive_channel_audio(
     config: FromDishka[AppConfig],
     users: FromDishka[UserRepository],
     music: FromDishka[MusicCatalogService],
-    limiter: FromDishka[RateLimiter],
 ) -> None:
     if message.chat.id == config.bot.music_channel_id:
-        await _archive_import(message, config, users, music, limiter)
+        await _archive_import(message, config, users, music)
         return
     upload = channel_upload(message, config)
     if upload is None:

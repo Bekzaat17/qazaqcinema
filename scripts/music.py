@@ -191,13 +191,19 @@ async def telegram_download(client, url, dest):
     if (not post or post.noforwards or not post.audio or post.audio.mime_type != "audio/mpeg"
             or not 0 < post.audio.size <= 50_000_000):
         raise ValueError("Нет доступного MP3 в этом посте")
+    await download_post(client, post, dest)
+
+
+async def download_post(client, post, dest, *, expected_duration=None):
     temp = dest.with_suffix(f".{os.getpid()}.part.mp3")
     try:
         with temp.open("xb") as output:
             await client.download_media(post, file=output)
         if temp.stat().st_size != post.audio.size:
             raise ValueError("Неполная загрузка")
-        validate(temp)
+        seconds = validate(temp)
+        if expected_duration is not None and abs(seconds - expected_duration) > 3:
+            raise ValueError("Длительность MP3 не соответствует посту")
         temp.replace(dest)
     finally:
         temp.unlink(missing_ok=True)
