@@ -14,6 +14,7 @@ import {
   Check,
   Globe,
   ListMusic,
+  LockKeyhole,
   Loader2,
   Pencil,
   Play,
@@ -42,6 +43,7 @@ interface ListScreenProps {
   busy: boolean;
   saving: boolean;
   onBack: () => void;
+  radioLocked: boolean;
   onRadio: (tracks: Track[]) => void;
   onSend: (tracks: Track[]) => void;
   onMore: (track: Track) => void;
@@ -102,7 +104,7 @@ export default function ListScreen(props: ListScreenProps) {
 
               {!draft && tracks.length > 0 && (
                 <button className="mx-auto mt-3 block rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-music"
-                  onClick={() => props.onRadio(tracks)}>Осы тізімнен толқын бастау</button>
+                  onClick={() => props.onRadio(tracks)}>{props.radioLocked && <LockKeyhole className="mr-2 inline" size={14} />}Осы тізімнен толқын бастау</button>
               )}
               {draft ? (
                 <div className="mt-5 flex items-center justify-center gap-3">

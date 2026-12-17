@@ -59,6 +59,14 @@ async def test_refresh_keeps_snapshot_and_hides_removed_tracks(session):
 async def test_personal_queue_and_access(session):
     _, service = await setup_wave(session)
     user = User(1)
+    for action in ("open", "next", "radio", "save", "restore", "daily", "stats", "reset",
+                   "again", "hide", "block", "more", "less", "favorite", "request"):
+        with pytest.raises(PermissionError):
+            await service.wave(user, NOW, action)
+    with pytest.raises(PermissionError):
+        await service.wave(user, NOW, "configure", Station(seeds=[1]))
+    user.status = UserStatus.ACTIVE
+    user.expires_at = NOW + timedelta(hours=1)
     first = await service.wave(user, NOW, "open")
     assert len(first.tracks) == len(first.reasons) == 20
     assert 35 not in [t.id for t in first.tracks]
@@ -69,22 +77,20 @@ async def test_personal_queue_and_access(session):
     blocked = after.tracks[0]
     after = await service.wave(user, NOW, "block", track_id=blocked.id)
     assert not any(t.performer == blocked.performer for t in after.tracks)
-    for action in ("restore", "daily", "stats", "save"):
-        with pytest.raises(PermissionError):
-            await service.wave(user, NOW, action)
-    with pytest.raises(PermissionError):
-        await service.wave(user, NOW, "configure", Station(genre="night"))
-    user.status = UserStatus.ACTIVE
-    user.expires_at = NOW + timedelta(hours=1)
     await service.wave(user, NOW, "configure", Station(discovery=60))
     saved = await service.wave(user, NOW, "save")
     assert len(saved.saved) == 1
     assert (await service.wave(user, NOW, "stats")).stats == [("Band 1", 2)]
-    expired = await service.wave(user, user.expires_at, "open")
-    assert not expired.saved and not expired.station.premium
-    assert not (await service.wave(User(2), NOW, "open")).saved
+    expiry = user.expires_at
+    for action in ("open", "next", "reset"):
+        with pytest.raises(PermissionError):
+            await service.wave(user, expiry, action)
+    other = User(2, status=UserStatus.ACTIVE, expires_at=expiry)
+    assert not (await service.wave(other, NOW, "open")).saved
     user.expires_at += timedelta(days=1)
-    assert (await service.wave(user, NOW, "open")).station.discovery == 60
+    renewed = await service.wave(user, expiry, "open")
+    assert renewed.station.discovery == 60
+    assert renewed.tracks == saved.tracks and renewed.saved == saved.saved
     assert (await service.wave(user, NOW, "restore")).station.discovery == 60
     assert not (await service.wave(user, NOW, "reset")).saved
 
@@ -97,7 +103,11 @@ async def test_wave_api_and_empty_catalog(session):
     session.add(UserModel(telegram_id=1))
     await session.commit()
     service = WaveService(PgWaveStore(session), PgTrackRepository(session))
-    assert not (await wave_action(WaveIn(), service, User(1))).tracks
+    active = User(1, status=UserStatus.ACTIVE, expires_at=datetime.now(UTC) + timedelta(days=1))
+    assert not (await wave_action(WaveIn(), service, active)).tracks
+    with pytest.raises(HTTPException) as denied:
+        await wave_action(WaveIn(), service, User(1))
+    assert denied.value.status_code == 403
     with pytest.raises(HTTPException) as error:
         await wave_action(WaveIn(action="configure", station=StationIn(daily=True)),
                           service, User(1))

@@ -113,7 +113,7 @@ export function mockJson<T>(path: string, init?: RequestInit): Promise<T> {
   const q = url.searchParams;
 
   if (p.startsWith("/api/music/")) {
-    const music = mockMusic(p, url, init);
+    const music = mockMusic(p, url, init, AUTH.has_access ? AUTH.expires_at : null);
     if (music.status) {
       return new Promise((_, reject) => setTimeout(() => reject(new ApiError(music.status!, "not_found")), 250));
     }

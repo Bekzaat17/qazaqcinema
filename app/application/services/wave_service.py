@@ -98,19 +98,14 @@ class WaveService:
         track_id: int | None = None, slot: int = 0,
     ) -> Wave:
         uid = user.telegram_id
-        active = user.has_active_access(now)
+        if not user.has_active_access(now):
+            raise PermissionError
         if station and (station.mode not in MODES or station.genre not in FILTERS | GENRES | {""}):
             raise ValueError("invalid_station")
         bonus = action in {"save", "restore", "stats", "daily"} or bool(station and station.premium)
-        if bonus and not active:
-            raise PermissionError
         taste = await self.store.load(uid)
-        if taste.station.premium and not active:
-            # Сохранённые пресеты остаются, выдачу от предыдущей подписки не возвращаем.
-            taste.paused = taste.station
-            taste.station = Station()
-            taste.queue.clear()
-        elif active and taste.paused:
+        # Восстановить настройки, отложенные при истечении подписки в прошлой версии.
+        if taste.paused:
             taste.station, taste.paused = taste.paused, None
             taste.queue.clear()
         event = None
@@ -183,5 +178,5 @@ class WaveService:
         taste.queue = [t.id for t in tracks if t.id is not None]
         taste.reasons = [reasons[i] for i in taste.queue]
         await self.store.save(uid, taste, event, now, str(track_id) if track_id else None)
-        return Wave(tracks, taste.reasons, taste.station, taste.saved if active else [],
-                    stats, user.expires_at if active else None)
+        return Wave(tracks, taste.reasons, taste.station, taste.saved,
+                    stats, user.expires_at)

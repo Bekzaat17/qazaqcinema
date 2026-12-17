@@ -3,7 +3,7 @@
 // Устроен как кинотеатр: сервер музыку не хранит и не стримит, «тыңдау» — это треки в чате
 // с ботом, где их по порядку играет плеер Telegram (в том числе с выключенным экраном).
 // Поэтому «Ойнату» у плейлиста отправляет весь список, а тап по треку внутри списка — он
-// и всё, что после него. Песни бесплатны. Дополнительные настройки волны входят в подписку кинотеатра.
+// и всё, что после него. Песни бесплатны. Волна и персональные рекомендации входят в подписку кинотеатра.
 //
 // Оверлеи живут стеком, и нативная кнопка «назад» Telegram закрывает верхний из них.
 
@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Clapperboard, Home, Library, PlusCircle, User, type LucideIcon } from "../ui-kit/adapters/icons";
 
 import Paywall from "../components/Paywall";
-import WavePanel from "./WavePanel";
+import WavePanel, { LockedWave } from "./WavePanel";
 import BotStartSheet from "../components/BotStartSheet";
 import { LoadError, NotInTelegram, SessionExpired } from "../components/States";
 import Toast from "../components/Toast";
@@ -55,6 +55,7 @@ const TABS: { id: Tab; label: string; Icon: LucideIcon }[] = [
 ];
 
 export default function MusicApp() {
+  const [accessUntil, setAccessUntil] = useState(0);
   const [phase, setPhase] = useState<Phase>("loading");
 
   const bootstrap = useCallback(async () => {
@@ -64,7 +65,8 @@ export default function MusicApp() {
     }
     setPhase("loading");
     try {
-      await api.auth("music");
+      const auth = await api.auth("music");
+      setAccessUntil(auth.has_access ? Date.parse(auth.expires_at ?? "") : 0);
       setPhase("ready");
     } catch (error) {
       setPhase(error instanceof SessionExpiredError ? "session_expired" : "error");
@@ -96,13 +98,31 @@ export default function MusicApp() {
         {phase === "error" && <LoadError onRetry={() => void bootstrap()} />}
         {phase === "no_telegram" && <NotInTelegram browseHref="/music" browseLabel="Әндерді қарау" />}
         {phase === "session_expired" && <SessionExpired />}
-        {phase === "ready" && <MusicScreens />}
+        {phase === "ready" && <MusicScreens initialExpiry={accessUntil} />}
       </div>
     </LibraryProvider>
   );
 }
 
-function MusicScreens() {
+function MusicScreens({ initialExpiry }: { initialExpiry: number }) {
+  const [expiry, setExpiry] = useState(initialExpiry);
+  const subscribed = expiry > Date.now();
+  useEffect(() => {
+    if (!expiry) return;
+    let timer: number;
+    function check() {
+      window.clearTimeout(timer);
+      const remaining = expiry - Date.now();
+      if (remaining <= 0) setExpiry(0);
+      else timer = window.setTimeout(check, Math.min(remaining + 50, 86400000));
+    }
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [expiry]);
   const [tab, setTab] = useState<Tab>("home");
   const [home, setHome] = useState<MusicHome | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -343,7 +363,20 @@ function MusicScreens() {
 
   const [tariffs, setTariffs] = useState<Tariff[] | null>(null);
   const [station, setStation] = useState({ key: 0, seeds: [] as number[] });
-  function startWave(tracks: Track[]) {
+  async function startWave(tracks: Track[]) {
+    if (expiry <= Date.now() || !expiry) {
+      try {
+        const me = await api.me();
+        if (!me.has_access || !me.expires_at) {
+          await subscribe();
+          return;
+        }
+        setExpiry(Date.parse(me.expires_at));
+      } catch {
+        setToast("Жазылымды тексеру мүмкін болмады");
+        return;
+      }
+    }
     setOpenTrack(null);
     setOpenList(null);
     setTab("home");
@@ -359,8 +392,12 @@ function MusicScreens() {
   }
   async function afterPayment() {
     setTariffs(null);
-    setStation(prev => ({ key: prev.key + 1, seeds: [] }));
-    setToast("Жазылым күйі жаңартылуда");
+    try {
+      const me = await api.me();
+      setExpiry(me.has_access ? Date.parse(me.expires_at ?? "") : 0);
+      setStation(prev => ({ key: prev.key + 1, seeds: [] }));
+      setToast(me.has_access ? "Жазылым белсенді" : "Жазылым тексерілуде");
+    } catch { setToast("Жазылымды тексеру мүмкін болмады"); }
   }
 
   // «Назад» Telegram закрывает верхний оверлей.
@@ -381,9 +418,10 @@ function MusicScreens() {
       {tab === "home" && (
         <HomeView
           key={station.key}
-          wave={<WavePanel seed={station.seeds}
+          wave={subscribed ? <WavePanel seed={station.seeds}
             onStarted={() => setStation(prev => prev.key === station.key ? { ...prev, seeds: [] } : prev)} busy={sending} onSend={send} onMore={setSheetTrack}
-            onSubscribe={() => void subscribe()} onToast={setToast} />}
+            onDenied={() => setExpiry(0)} onToast={setToast} />
+            : <LockedWave onOpen={() => void startWave([])} />}
           home={home}
           collections={collections}
           publicPlaylists={publicPlaylists}
@@ -414,6 +452,7 @@ function MusicScreens() {
 
       {openList && (
         <ListScreen
+          radioLocked={!subscribed}
           onRadio={startWave}
           data={list}
           failed={listFailed}
@@ -480,7 +519,8 @@ function MusicScreens() {
       {tariffs && <Paywall open heading="QazaqCinema жазылымы" movie={null} tariffs={tariffs} onClose={() => setTariffs(null)}
         onPending={afterPayment} onPaid={afterPayment} onError={setToast} />}
       <TrackSheet
-        onRadio={track => startWave([track])}
+        radioLocked={!subscribed}
+        onRadio={track => void startWave([track])}
         track={sheetTrack}
         onClose={() => setSheetTrack(null)}
         onSend={(track) => void send([track])}

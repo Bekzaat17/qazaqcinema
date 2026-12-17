@@ -1,6 +1,6 @@
 // Действия с треком: в чат (фоновое прослушивание), к себе, в плейлист, поделиться.
 
-import { Radio, Heart, Info, ListPlus, Send, Share2, Trash2, type LucideIcon } from "../../ui-kit/adapters/icons";
+import { LockKeyhole, Radio, Heart, Info, ListPlus, Send, Share2, Trash2, type LucideIcon } from "../../ui-kit/adapters/icons";
 
 import Sheet from "../../ui/Sheet";
 import type { Track } from "../api";
@@ -15,6 +15,7 @@ interface TrackSheetProps {
   onAddToPlaylist: (track: Track) => void;
   onShare: (track: Track) => void;
   /** Страница трека: сколько слушают, похожие, плейлисты с ним. */
+  radioLocked: boolean;
   onRadio: (track: Track) => void;
   onAbout: (track: Track) => void;
   /** Только в своём плейлисте: убрать трек из него. */
@@ -35,7 +36,7 @@ function Action({ Icon, label, hint, onClick, tone = "text-text" }: { Icon: Luci
   );
 }
 
-export default function TrackSheet({ track, onClose, onSend, onAddToPlaylist, onShare, onRadio, onAbout, onRemove }: TrackSheetProps) {
+export default function TrackSheet({ track, onClose, onSend, onAddToPlaylist, onShare, radioLocked, onRadio, onAbout, onRemove }: TrackSheetProps) {
   const library = useLibrary();
   if (!track) return null;
   const saved = library.has(track.id);
@@ -60,7 +61,7 @@ export default function TrackSheet({ track, onClose, onSend, onAddToPlaylist, on
           onClick={() => { library.toggle(track.id); onClose(); }}
         />
         <Action Icon={ListPlus} label="Плейлистке қосу" onClick={run(onAddToPlaylist)} />
-        <Action Icon={Radio} label="Осы әннен толқын бастау" onClick={run(onRadio)} />
+        <Action Icon={radioLocked ? LockKeyhole : Radio} label="Осы әннен толқын бастау" onClick={run(onRadio)} />
         <Action Icon={Info} label="Ән туралы" hint="Кім тыңдайды, ұқсас әндер, плейлистер" onClick={run(onAbout)} />
         <Action Icon={Share2} label="Досқа бөлісу" onClick={run(onShare)} />
         {onRemove && <Action Icon={Trash2} label="Плейлисттен алып тастау" onClick={run(onRemove)} tone="text-[#ff7770]" />}

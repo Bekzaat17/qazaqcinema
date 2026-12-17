@@ -16,17 +16,33 @@ const bonus: Record<string, string> = {
 };
 const chip = "inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-2 text-xs font-semibold text-white aria-pressed:bg-white aria-pressed:text-purple-950 disabled:opacity-50";
 
+export function LockedWave({ onOpen }: { onOpen: () => void }) {
+  return (
+    <section className="mx-4 mt-2">
+      <button onClick={onOpen} className="w-full rounded-3xl bg-gradient-to-br from-violet-800 to-fuchsia-800 p-4 text-left text-white">
+        <span className="flex items-center gap-2 text-lg font-extrabold">
+          <AudioLines size={22} /> Менің толқыным <LockKeyhole className="ml-auto" size={18} />
+        </span>
+        <span className="mt-2 block text-sm">Талғамыңызға сай әндер мен жеке радио</span>
+        <span className="mt-3 inline-block rounded-full bg-white px-4 py-2 text-sm font-semibold text-purple-950">
+          QazaqCinema жазылымын ашу
+        </span>
+      </button>
+    </section>
+  );
+}
+
 interface Props {
   seed: number[];
   onStarted: () => void;
   busy: boolean;
   onSend: (tracks: Track[]) => void;
   onMore: (track: Track) => void;
-  onSubscribe: () => void;
+  onDenied: () => void;
   onToast: (text: string) => void;
 }
 
-export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onSubscribe, onToast }: Props) {
+export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onDenied, onToast }: Props) {
   const [wave, setWave] = useState<Wave | null>(null);
   const [loading, setLoading] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -39,10 +55,6 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onSub
   const library = useLibrary();
   const top = wave?.tracks[0];
   const station = wave?.station ?? base;
-  const expires = Date.parse(wave?.expires_at ?? "");
-  const premium = expires > Date.now();
-  const lock = premium ? null : <LockKeyhole size={12} />;
-
   async function run(action: WaveAction, data: Parameters<typeof waveRequest>[1] = {}) {
     if (active.current) return;
     active.current = true;
@@ -59,7 +71,7 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onSub
       if (action === "reset") onToast("Ұсыныстар жаңартылды");
       if (action === "configure" || action === "restore" || action === "daily") setSettings(false);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 403) onSubscribe();
+      if (error instanceof ApiError && error.status === 403) onDenied();
       else {
         setFailed(true);
         onToast("Толқынды жаңарту мүмкін болмады");
@@ -74,27 +86,6 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onSub
     if (seed.length) void run("configure", { station: { ...base, seeds: seed } });
     else void run("open");
   }, []);
-
-  useEffect(() => {
-    if (!Number.isFinite(expires)) return;
-    let timer: number;
-    function check() {
-      window.clearTimeout(timer);
-      if (expires <= Date.now()) {
-        setWave(null);
-        setStats(false);
-        void run("open");
-      } else {
-        timer = window.setTimeout(check, Math.min(expires - Date.now() + 50, 86400000));
-      }
-    }
-    check();
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", check);
-    };
-  }, [expires]);
 
   function configure(patch: Partial<Station>) {
     void run("configure", { station: { ...station, daily: false, ...patch } });
@@ -157,19 +148,19 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onSub
             <button className={chip} key={genre} aria-pressed={genre === station.genre} onClick={() => configure({ genre, seeds: [] })}>{label}</button>)}</div>
           <p className="text-xs font-bold text-white/90">QazaqCinema жазылымымен</p>
           <div className="flex flex-wrap gap-2">{Object.entries(bonus).map(([genre, label]) =>
-            <button key={genre} className={chip} aria-pressed={genre === station.genre} onClick={() => configure({ genre })}>{lock}{label}</button>)}</div>
+            <button key={genre} className={chip} aria-pressed={genre === station.genre} onClick={() => configure({ genre })}>{label}</button>)}</div>
           <div className="flex flex-wrap gap-2">
-            <button className={chip} onClick={() => void run("daily")}>{lock}Күн миксі</button>
-            <button className={chip} onClick={() => void run("save")}>{lock}Толқынды сақтау</button>
-            <button className={chip} onClick={() => void run("stats")}>{lock}Статистика</button>
+            <button className={chip} onClick={() => void run("daily")}>Күн миксі</button>
+            <button className={chip} onClick={() => void run("save")}>Толқынды сақтау</button>
+            <button className={chip} onClick={() => void run("stats")}>Статистика</button>
           </div>
           <p className="text-xs">Аралас толқындағы жаңа әндер үлесі</p>
           <div className="flex flex-wrap gap-2">{[20, 40, 60, 80].map(discovery =>
-            <button className={chip} key={discovery} aria-pressed={station.discovery === discovery && station.mode === "mix"} onClick={() => configure({ discovery, mode: "mix" })}>{discovery !== 40 && lock}{discovery}%</button>)}</div>
-          {premium && stats && <div className="rounded-xl bg-black/25 p-3 text-sm">Соңғы 30 күнде чатқа жіберілген әндер
+            <button className={chip} key={discovery} aria-pressed={station.discovery === discovery && station.mode === "mix"} onClick={() => configure({ discovery, mode: "mix" })}>{discovery}%</button>)}</div>
+          {stats && <div className="rounded-xl bg-black/25 p-3 text-sm">Соңғы 30 күнде чатқа жіберілген әндер
             {!wave?.stats.length && <p>Әзірге дерек жоқ</p>}
             {wave?.stats.map(([name, count]) => <p key={name}>{name} · {count}</p>)}</div>}
-          {premium && wave?.saved.map((s, slot) => <button className={chip} key={slot} onClick={() => void run("restore", { slot })}>
+          {wave?.saved.map((s, slot) => <button className={chip} key={slot} onClick={() => void run("restore", { slot })}>
             <Radio size={14} /> {slot + 1}. {s.daily ? "Күн миксі" : modes[s.mode]} · {bonus[s.genre] ?? genres[s.genre] ?? s.discovery + "%"}
           </button>)}
           <div><button className="text-xs underline" onClick={() => setConfirm(true)}>Ұсыныстарды қалпына келтіру</button></div>

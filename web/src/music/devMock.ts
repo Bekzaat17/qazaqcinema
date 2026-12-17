@@ -47,14 +47,14 @@ function detail(entry: (typeof PLAYLISTS)[number]): PlaylistDetail {
   return { ...entry.playlist, track_count: entry.ids.length, tracks: byIds(entry.ids) };
 }
 
-export function mockMusic(path: string, url: URL, init?: RequestInit): { handled: boolean; data?: unknown; status?: number } {
+export function mockMusic(path: string, url: URL, init?: RequestInit, expiry?: string | null): { handled: boolean; data?: unknown; status?: number } {
   const method = init?.method ?? "GET";
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
   if (path === "/api/music/wave") {
-    if (["daily", "save", "stats"].includes(String(body.action))) return { handled: true, status: 403 };
+    if (!expiry || Date.parse(expiry) <= Date.now()) return { handled: true, status: 403 };
     const tracks = TRACKS.filter(t => t.id !== body.track_id);
     return { handled: true, data: {
-      tracks, reasons: tracks.map(() => "Тыңдаушылар таңдауы"), saved: [], stats: [], expires_at: null,
+      tracks, reasons: tracks.map(() => "Тыңдаушылар таңдауы"), saved: [], stats: [], expires_at: expiry,
       station: body.station ?? { mode: "mix", genre: "", discovery: 40, daily: false, seeds: [] },
     } };
   }
