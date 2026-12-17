@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, ChevronDown, Heart, LockKeyhole, Radio, Send, SkipForward, SlidersHorizontal } from "../ui-kit/adapters/icons";
+import { ChevronDown, Heart, LockKeyhole, Radio, Send, SkipForward, SlidersHorizontal } from "../ui-kit/adapters/icons";
 import { ApiError } from "../lib/api";
 import { type Wave, type WaveAction, type Station, type Track, musicApi, waveRequest } from "./api";
 import { useLibrary } from "./useLibrary";
+import { Equalizer, Ribbon } from "./WaveMotion";
 import Cover from "./components/Cover";
 
 const base: Station = { mode: "mix", seeds: [], genre: "", discovery: 40, daily: false };
@@ -19,13 +20,15 @@ const chip = "inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-2 
 export function LockedWave({ onOpen }: { onOpen: () => void }) {
   return (
     <section className="mx-4 mt-2">
-      <button onClick={onOpen} className="w-full rounded-3xl bg-gradient-to-br from-violet-800 to-fuchsia-800 p-4 text-left text-white">
+      <button onClick={onOpen} className="qm-card relative isolate w-full overflow-hidden rounded-3xl bg-linear-to-br from-violet-800 to-fuchsia-800 p-4 text-left text-white">
+        <Ribbon />
+        <span aria-hidden="true" className="qm-record qm-preview-disc" />
         <span className="flex items-center gap-2 text-lg font-extrabold">
-          <AudioLines size={22} /> Менің толқыным <LockKeyhole className="ml-auto" size={18} />
+          <Equalizer /> Менің толқыным <LockKeyhole className="ml-auto" size={18} />
         </span>
-        <span className="mt-2 block text-sm">Талғамыңызға сай әндер мен жеке радио</span>
+        <span className="mt-2 block text-sm">Талғамыңызға сай әндер</span>
         <span className="mt-3 inline-block rounded-full bg-white px-4 py-2 text-sm font-semibold text-purple-950">
-          QazaqCinema жазылымын ашу
+          QazaqCinema-ға жазылу
         </span>
       </button>
     </section>
@@ -108,18 +111,18 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onDen
 
   return (
     <section aria-label="Менің толқыным" className="mx-4 mt-2">
-      <div className="relative isolate overflow-hidden rounded-[26px] border border-white/10 bg-[linear-gradient(125deg,#391676,#832c9e_62%,#c94789)] p-4 text-white">
-        <svg className="pointer-events-none absolute -right-3 top-0 -z-10 h-36 w-2/3 opacity-35" viewBox="0 0 240 150" preserveAspectRatio="none" aria-hidden="true">
-          {Array.from({ length: 17 }, (_, i) => <path key={i} d={`M-10 ${23+i*7} C80 ${-42+i*10} 95 ${183-i*10} 250 ${23+i*4}`} fill="none" stroke="#ffc7fd" strokeWidth="1.5" />)}
-        </svg>
+      <div className="qm-card relative isolate overflow-hidden rounded-[26px] border border-white/10 bg-[linear-gradient(125deg,#391676,#832c9e_62%,#c94789)] p-4 text-white">
+        <Ribbon />
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2"><AudioLines size={23} /><h1 className="text-xl font-extrabold tracking-tight">Менің толқыным</h1></div>
+          <div className="flex items-center gap-2"><Equalizer /><h1 className="text-xl font-extrabold tracking-tight">Менің толқыным</h1></div>
           <button aria-expanded={settings} aria-label="Толқын баптаулары" onClick={() => { setSettings(!settings); setConfirm(false); }} className="rounded-full bg-black/25 p-2.5"><SlidersHorizontal size={18} /></button>
         </div>
         <p className="mb-4 text-xs text-white/85">{station.daily ? "Күн миксі" : modes[station.mode]} · {genres[station.genre] ?? bonus[station.genre] ?? (station.seeds.length ? "Ұқсас әндер" : "Сіздің талғамыңызға сай")}</p>
         {top ? <>
           <div className="flex items-center gap-3 rounded-2xl bg-black/25 p-2.5">
-            <Cover title={top.title} performer={top.performer} className="h-14 w-14" textSize="text-lg" />
+            <div className="qm-record" aria-hidden="true">
+              <Cover title={top.title} performer={top.performer} className="relative h-8 w-8" rounded="rounded-full" textSize="text-xs" />
+            </div>
             <button className="min-w-0 flex-1 text-left" onClick={() => onMore(top)}>
               <span className="block truncate font-bold">{top.title}</span>
               <span className="block truncate text-sm text-white/75">{top.performer}</span>

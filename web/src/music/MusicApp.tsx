@@ -15,6 +15,7 @@ import { ProfileButton } from "../components/TopBar";
 import ProfileSheet from "../components/ProfileSheet";
 import SupportSheet from "../components/SupportSheet";
 import Paywall from "../components/Paywall";
+import { WaveMotion } from "./WaveMotion";
 import WavePanel, { LockedWave } from "./WavePanel";
 import BotStartSheet from "../components/BotStartSheet";
 import { LoadError, NotInTelegram, SessionExpired } from "../components/States";
@@ -447,10 +448,15 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
       {tab === "home" && (
         <HomeView
           key={station.key}
-          wave={subscribed ? <WavePanel seed={station.seeds}
-            onStarted={() => setStation(prev => prev.key === station.key ? { ...prev, seeds: [] } : prev)} busy={sending} onSend={send} onMore={setSheetTrack}
-            onDenied={expire} onToast={setToast} />
-            : <LockedWave onOpen={() => void startWave([])} />}
+          wave={
+            <WaveMotion key={subscribed ? "active" : "locked"} paused={overlayOpen}>
+              {subscribed ? (
+                <WavePanel seed={station.seeds}
+                  onStarted={() => setStation(prev => prev.key === station.key ? { ...prev, seeds: [] } : prev)}
+                  busy={sending} onSend={send} onMore={setSheetTrack} onDenied={expire} onToast={setToast} />
+              ) : <LockedWave onOpen={() => void startWave([])} />}
+            </WaveMotion>
+          }
           home={home}
           collections={collections}
           publicPlaylists={publicPlaylists}

@@ -1,0 +1,85 @@
+.qm-bars {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 23px;
+}
+.qm-bars i {
+  width: 3px;
+  height: 20px;
+  border-radius: 2px;
+  transform: scaleY(.45);
+  background: currentColor;
+}
+.qm-bars i:nth-child(2) { transform: scaleY(.78); }
+.qm-bars i:nth-child(3) { transform: scaleY(1); }
+.qm-bars i:nth-child(4) { transform: scaleY(.64); }
+.qm-ribbon {
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  width: min(86%, 320px);
+  top: 0;
+  right: -12%;
+  opacity: .23;
+}
+.qm-record {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #160f29;
+  box-shadow: 0 0 0 1px #ffffff35, 0 3px 7px #21092966;
+}
+.qm-record::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    repeating-radial-gradient(circle, transparent 0 2px, #ffffff29 2.5px 3px),
+    conic-gradient(from 30deg, transparent 12%, #d2aaff99 20%, transparent 32%,
+      transparent 62%, #a79cffaa 70%, transparent 82%);
+}
+.qm-preview-disc {
+  position: absolute;
+  z-index: -1;
+  right: -46px;
+  bottom: -42px;
+  width: 134px;
+  height: 134px;
+  opacity: .64;
+}
+.qm-preview-disc::after {
+  content: "";
+  width: 38%;
+  height: 38%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #271247 0 9%, #ff8cbc 11%, #cd5fe7 70%);
+}
+
+@keyframes qm-beat {
+  from { transform: scaleY(.26); }
+  to { transform: scaleY(1); }
+}
+@keyframes qm-spin { to { transform: rotate(1turn); } }
+@keyframes qm-drift {
+  from { transform: translate(-3%, -5%) rotate(-5deg); }
+  to { transform: translate(6%, 8%) rotate(6deg); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qm-bars i { animation: qm-beat .64s ease-in-out infinite alternate; }
+  .qm-bars i:nth-child(2) { animation-duration: .43s; animation-delay: -.31s; }
+  .qm-bars i:nth-child(3) { animation-duration: .57s; animation-delay: -.55s; }
+  .qm-bars i:nth-child(4) { animation-duration: .49s; animation-delay: -.12s; }
+  .qm-bars i:nth-child(5) { animation-duration: .71s; animation-delay: -.88s; }
+  .qm-ribbon { animation: qm-drift 5s ease-in-out infinite alternate; }
+  .qm-record::before { animation: qm-spin 9s linear infinite; }
+  .qm-motion:not([data-moving]) :is(.qm-bars i, .qm-ribbon),
+  .qm-motion:not([data-moving]) .qm-record::before { animation-play-state: paused; }
+}
