@@ -14,13 +14,14 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.domain.music.discovery import AUDIO_MIMES
 from app.domain.music.mix_data import CHART_SOURCES, MIX_DATA
 from app.domain.music.search import fold
-from scripts import music
+from scripts import chart_recovery, music
 
 log = logging.getLogger(__name__)
 WORK = music.ROOT / "MusicImport"
@@ -179,9 +180,51 @@ def report(name, status):
         csv.writer(f).writerow([time.strftime("%Y-%m-%d %H:%M:%S"), name, status])
 
 
+def finish(pending, message_id):
+    sent = pending.with_suffix(".sent")
+    tmp = sent.with_suffix(".tmp")
+    tmp.write_text(str(message_id))
+    tmp.replace(sent)
+    pending.unlink()
+
+
+async def recover(client, bot, tracks, *, only=None):
+    paths = set(music.HOME.glob("chart-*.pending"))
+    if not paths:
+        return
+    channel = await music.music_archive(client, bot)
+    for name, (track, _) in tracks.items():
+        if only and name != only:
+            continue
+        pending = state(track).with_suffix(".pending")
+        if pending not in paths:
+            continue
+        if pending.with_suffix(".sent").exists():
+            pending.unlink(missing_ok=True)
+            continue
+        try:
+            result = await chart_recovery.resolve(
+                client, channel, pending, name, track, tracks, state, WORK,
+            )
+        except (KeyError, TypeError, ValueError, OSError, asyncio.TimeoutError) as exc:  # noqa: UP041
+            log.warning("%s сверка отложена (%s)", name, type(exc).__name__)
+            continue
+        if result:
+            message_id, status = result
+            finish(pending, message_id)
+            report(name, status)
+            log.info("%s %s · архив %s", name, status, message_id)
+        else:
+            log.warning("%s пока без подтверждения, пропускаю без повторной отправки", name)
+
+
 async def process(jobs, publish, client, bot):
     done = errors = 0
     for name, track, _, dest, url in jobs:
+        marker = state(track)
+        pending = marker.with_suffix(".pending")
+        if publish and (pending.exists() or marker.with_suffix(".sent").exists()):
+            continue
         try:
             if url and urlsplit(url).hostname == "t.me":
                 await music.telegram_download(client, url, dest)
@@ -197,18 +240,26 @@ async def process(jobs, publish, client, bot):
         if publish:
             if done:
                 await asyncio.sleep(4)
-            marker = state(track)
-            pending = marker.with_suffix(".pending")
             with pending.open("x") as f:
                 f.write(name)
             try:
-                message_id = await music.send_audio(client, bot, dest, track, seconds)
+                message_id = await music.send_audio(
+                    client, bot, dest, track, seconds,
+                    on_sent=partial(chart_recovery.remember, pending, name, dest.parent.name),
+                )
+            except (asyncio.TimeoutError, music.UnconfirmedPostError):  # noqa: UP041
+                report(name, "check_archive")
+                await recover(client, bot, catalog(), only=name)
+                if pending.exists():
+                    errors += 1
+                else:
+                    done += 1
+                continue
             except BaseException:
                 report(name, "check_archive")
                 log.error("%s без подтверждения. Сверьте канал архива перед повтором.", name)
                 raise
-            pending.write_text(str(message_id))
-            pending.replace(marker.with_suffix(".sent"))
+            finish(pending, message_id)
             status = "confirmed"
         done += 1
         report(name, status)
@@ -246,6 +297,10 @@ async def batch(args, tracks):
         else:
             sources = read_sources(tracks, args.csv or WORK / "tracks.csv")
         publish = args.action == "publish"
+        if publish and any(music.HOME.glob("chart-*.pending")):
+            if client is None:
+                client, bot = await music.connect()
+            await recover(client, bot, tracks)
         jobs = queue(
             tracks, sources, args.playlist, args.limit, args.action,
             only_matches=bool(args.channel or args.csv),

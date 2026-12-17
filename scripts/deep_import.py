@@ -121,8 +121,12 @@ async def scan(client, bot, tracks, depth, *, recheck=False):
     LOG.info("Каналов %d, глубина %d", len(pool), depth)
     await music.music_archive(client, bot)
     # Сначала просматриваем первую тысячу во всех каналах, затем более старые записи.
+    next_check = time.monotonic() + 600
     for stop in sorted({min(1000, depth), depth}):
         for username in pool:
+            if time.monotonic() >= next_check:
+                await ci.recover(client, bot, tracks)
+                next_check = time.monotonic() + 600
             count, offset = cursors.get(username, [0, 0])
             if count >= stop or offset is None:
                 continue
@@ -153,8 +157,6 @@ async def scan(client, bot, tracks, depth, *, recheck=False):
             except FloodWaitError:
                 raise
             except RPCError as exc:
-                if list(music.HOME.glob("chart-*.pending")):
-                    raise
                 LOG.warning("Пропуск @%s (%s)", username, type(exc).__name__)
             await asyncio.sleep(2)
 
@@ -192,8 +194,6 @@ async def targeted(client, bot, tracks):
         except FloodWaitError:
             raise
         except RPCError as exc:
-            if list(music.HOME.glob("chart-*.pending")):
-                raise
             LOG.warning("Общий поиск %s (%s)", name, type(exc).__name__)
         await asyncio.sleep(4)
 
@@ -295,8 +295,6 @@ async def hunt(client, bot, tracks):
         except FloodWaitError:
             raise
         except RPCError as exc:
-            if list(music.HOME.glob("chart-*.pending")):
-                raise
             LOG.warning("Поиск %s отложен (%s)", name, type(exc).__name__)
 
 
@@ -310,12 +308,14 @@ async def run(args):
         elif args.refresh or not CHANNELS.exists():
             await discover(client)
         if args.publish:
+            await ci.recover(client, bot, tracks)
             if args.hunt:
                 await music.music_archive(client, bot)
                 await hunt(client, bot, tracks)
             await scan(client, bot, tracks, args.depth, recheck=args.recheck)
             if args.targeted:
                 await targeted(client, bot, tracks)
+            await ci.recover(client, bot, tracks)
     finally:
         await client.disconnect()
 
@@ -324,13 +324,11 @@ def resume(args):
     from telethon.errors import FloodWaitError
 
     for pause in (15, 30, 60, 120, 300, None):
-        if list(music.HOME.glob("chart-*.pending")):
-            raise RuntimeError("Сначала проверьте неподтверждённую отправку")
         try:
             asyncio.run(run(args))
             return
         except (ConnectionError, asyncio.TimeoutError, FloodWaitError) as exc:  # noqa: UP041
-            if pause is None or list(music.HOME.glob("chart-*.pending")):
+            if pause is None:
                 raise
             delay = max(pause, getattr(exc, "seconds", 0))
             LOG.warning("%s, повтор через %d с", type(exc).__name__, delay)

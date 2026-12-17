@@ -98,6 +98,9 @@ async def publish(tracks, found, limit):
     client = bot = None
     sent = errors = 0
     try:
+        if any(music.HOME.glob("chart-*.pending")):
+            client, bot = await music.connect()
+            await ci.recover(client, bot, tracks)
         for name, (track, keys) in tracks.items():
             state = ci.state(track)
             if name not in found or state.with_suffix(".sent").exists():

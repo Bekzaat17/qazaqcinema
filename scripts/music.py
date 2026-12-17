@@ -90,12 +90,16 @@ async def music_archive(client, bot):
     return channel
 
 
+class UnconfirmedPostError(ValueError):
+    """Нельзя надёжно установить результат публикации отдельного трека."""
+
+
 async def wait_for_confirmation(client, channel, message):
     while True:
         await asyncio.sleep(3)
         current = await client.get_messages(channel, ids=message.id)
         if not current or not current.audio or current.audio.id != message.audio.id:
-            raise ValueError("Публикация архива изменилась")
+            raise UnconfirmedPostError("Публикация архива изменилась")
         caption = current.raw_text or ""
         status = caption.split("\n")[-1]
         if re.fullmatch(r"#u[0-9]+ #qzok", status):
@@ -104,7 +108,7 @@ async def wait_for_confirmation(client, channel, message):
             raise ValueError(f"Ошибка импорта в архиве, пост {message.id} ({status})")
 
 
-async def send_audio(client, bot, path, track, seconds):
+async def send_audio(client, bot, path, track, seconds, *, on_sent=None):
     from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeFilename
 
     channel = await music_archive(client, bot)
@@ -116,6 +120,8 @@ async def send_audio(client, bot, path, track, seconds):
             DocumentAttributeFilename("qazaqmusic-import.mp3"),
         ],
     )
+    if on_sent is not None:
+        on_sent(message)
     logger.info("Пост архива %s, ожидаю подтверждение каталога", message.id)
     await asyncio.wait_for(wait_for_confirmation(client, channel, message), 90)
     return message.id
