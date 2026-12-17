@@ -2,14 +2,13 @@
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import String, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import AppConfig
 from app.domain.analytics.events import EventKind
 from app.domain.analytics.music_report import MusicReport
 from app.domain.catalog.daily import TZ
-from app.domain.music.chart import ChartEntry
 from app.infrastructure.db.models import UserEventModel as Event
 from app.infrastructure.db.music_models import TrackModel
 
@@ -56,23 +55,17 @@ class PgMusicReports:
             func.count().filter(v.previous_week > 0).label("previous_week"),
             func.count().filter(v.today > 0, v.earlier > 0).label("returning"),
         ))).one()
-        delivered = (
-            Event.kind == EventKind.TRACK_PLAY.value, ts >= since, ts < until,
-            Event.user_id.not_in(self._admins),
-        )
+        # Получателей считаем отдельно в каждом окне, даже при выдаче плейлиста.
         recipients = func.count(func.distinct(Event.user_id))
         sent = (await self._session.execute(select(
-            func.count().label("tracks"), recipients.label("recipients"),
-        ).where(*delivered))).one()
-        # meta бывает строкой (например, источник открытия). Не приводим её к int.
-        top = await self._session.execute(
-            select(TrackModel.title, TrackModel.performer, recipients)
-            .join(Event, Event.meta == TrackModel.id.cast(String))
-            .where(*delivered, TrackModel.is_hidden.is_(False))
-            .group_by(TrackModel.id)
-            .order_by(recipients.desc(), func.count().desc(), TrackModel.id.desc())
-            .limit(3)
-        )
+            func.count().filter(ts >= since).label("tracks"),
+            recipients.filter(ts >= since).label("recipients"),
+            func.count().filter(ts < since).label("previous_tracks"),
+            recipients.filter(ts < since).label("previous_recipients"),
+        ).where(
+            Event.kind == EventKind.TRACK_PLAY.value, ts >= yesterday, ts < until,
+            Event.user_id.not_in(self._admins),
+        ))).one()
         # Импорт с Mac увеличивает каталог, но не пользовательскую активность.
         catalog = (await self._session.execute(select(
             func.count().label("total"),
@@ -87,7 +80,7 @@ class PgMusicReports:
             previous_visitors=stats.previous_visitors, previous_opens=int(stats.previous_opens),
             week=stats.week, previous_week=stats.previous_week, returning=stats.returning,
             recipients=sent.recipients, sent=sent.tracks,
+            previous_recipients=sent.previous_recipients, previous_sent=sent.previous_tracks,
             uploads=catalog.uploads, added=catalog.added, catalog=catalog.total,
             history_days=(until - first).days if first else 0,
-            top=tuple(ChartEntry(title, artist, n) for title, artist, n in top),
         )

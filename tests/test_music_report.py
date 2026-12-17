@@ -73,6 +73,9 @@ async def test_report(session: AsyncSession):
     event(4, 0)
     event(4, 0.3, EventKind.OPEN, "ch")
     event(99, 0.1)
+    for days in (2, 1.1, 1.2, 1.3, 0, 2.1):
+        event(2, days, EventKind.TRACK_PLAY, "1")
+    event(99, 1.4, EventKind.TRACK_PLAY, "1")
     for uid in (2, 2, 3, 99):
         event(uid, 0.3, EventKind.TRACK_PLAY, "1")
     event(99, 0.1, EventKind.TRACK_PLAY, "2")
@@ -88,10 +91,12 @@ async def test_report(session: AsyncSession):
     assert (report.week, report.previous_week) == (2, 1)
     assert (report.sent, report.recipients) == (3, 2)
     assert (report.catalog, report.added, report.uploads) == (2, 2, 1)
-    assert len(report.top) == 1 and report.top[0].plays == 2
+    assert (report.previous_recipients, report.previous_sent) == (1, 4)
     message = render_music_report(report)
     assert "22:00" in message and "+100%" in message and "+200%" in message
-    assert "&lt;test&gt; — A &amp; B" in message
+    assert "Ән алғандар — <b>2</b> адам (+1, +100%)" in message
+    assert "Жіберілген әндер — <b>3</b> (-1, -25%)" in message
+    assert "сұратқан әндер" not in message and "A &amp; B" not in message
 
     notifier = AsyncMock(spec=TelegramNotifier)
     repo = AsyncMock()

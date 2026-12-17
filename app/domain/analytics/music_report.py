@@ -2,10 +2,8 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from html import escape
 
 from app.domain.analytics.percent import change
-from app.domain.music.chart import ChartEntry
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,11 +18,12 @@ class MusicReport:
     returning: int
     recipients: int
     sent: int
+    previous_recipients: int
+    previous_sent: int
     uploads: int
     added: int
     catalog: int
     history_days: int
-    top: tuple[ChartEntry, ...]
 
 
 def _trend(current: int, previous: int) -> str:
@@ -46,29 +45,26 @@ def render_music_report(r: MusicReport) -> str:
         "<b>Алдыңғы тәулікпен салыстыру</b>" if r.history_days >= 2 else "<b>Аудитория</b>",
         f"👥 Кіргендер — <b>{r.visitors}</b> адам{daily(r.visitors, r.previous_visitors)}",
     ]
-    if r.history_days >= 8:
-        lines.append(f"↩️ Соның ішінде алдыңғы 7 күнде де кіргендер — {r.returning} адам")
-    lines.append(f"📱 Бөлімді ашу саны — <b>{r.opens}</b>{daily(r.opens, r.previous_opens)}")
-    if r.history_days >= 14:
-        lines.append(
-            f"📅 Соңғы 7 күнде — {r.week} адам "
-            f"(алдыңғы 7 күнмен салыстырғанда {_trend(r.week, r.previous_week)})"
-        )
-    elif r.history_days >= 7:
-        lines.append(f"📅 Соңғы 7 күнде — {r.week} адам")
-    elif r.history_days < 2:
+    lines.extend([
+        f"📱 Ашу саны — <b>{r.opens}</b>{daily(r.opens, r.previous_opens)}",
+        f"🎧 Ән алғандар — <b>{r.recipients}</b> адам"
+        f"{daily(r.recipients, r.previous_recipients)}",
+        f"💬 Жіберілген әндер — <b>{r.sent}</b>{daily(r.sent, r.previous_sent)}",
+    ])
+    if r.history_days < 2:
         lines.append("<i>Салыстыру үшін дерек жиналып жатыр.</i>")
+    if r.history_days >= 7:
+        lines.extend(["", "<b>Аудиторияның өзгерісі</b>"])
+        weekly = f"📅 Соңғы 7 күнде — <b>{r.week}</b> адам"
+        if r.history_days >= 14:
+            weekly += f" (алдыңғы 7 күнмен салыстырғанда {_trend(r.week, r.previous_week)})"
+        lines.append(weekly)
+    if r.history_days >= 8:
+        lines.append(f"↩️ Қайта кіргендер — {r.returning} адам (алдыңғы 7 күнде де кірген)")
 
     lines.extend([
         "",
-        "<b>Бот пен каталог</b>",
-        f"💬 Бот {r.recipients} адамға {r.sent} ән жіберді",
-        f"🎵 Каталогта — {r.catalog} ән",
-        f"➕ Жаңа әндер — {r.added} (қолданушылар қосқаны — {r.uploads})",
+        f"🎵 Каталогта — {r.catalog} ән (+{r.added})",
+        f"Қолданушылар қосқан әндер — {r.uploads}",
     ])
-    if r.top:
-        lines.extend(["", "<b>Ең көп адам сұратқан әндер</b>"])
-        for pos, entry in enumerate(r.top, 1):
-            song = escape(" ".join(f"{entry.performer} — {entry.title}".split())[:96])
-            lines.append(f"{pos}. {song} · {entry.plays} адам")
     return "\n".join(lines)
