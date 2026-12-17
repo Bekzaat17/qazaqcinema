@@ -154,21 +154,23 @@ export async function request<T>(
   return (await response.json()) as T;
 }
 
-let refreshing: Promise<Auth> | null = null;
+type AuthSection = "cinema" | "music" | "refresh";
+const refreshing: Partial<Record<AuthSection, Promise<Auth>>> = {};
 
 /** Bootstrap/ре-auth по initData: сервер заводит сессию, сохраняем токен (null при Redis-дауне). */
-function refreshSession(): Promise<Auth> {
+function refreshSession(section: AuthSection = "refresh"): Promise<Auth> {
   // dedupe: параллельные 401 не должны стрелять несколькими /api/auth. retried:true —
   // сам bootstrap повторять некуда (иначе рекурсия ре-auth на собственный 401).
-  refreshing ??= request<Auth>("/api/auth", { method: "POST" }, { auth: getInitData(), retried: true })
+  const url = section === "cinema" ? "/api/auth" : `/api/auth?section=${section}`;
+  refreshing[section] ??= request<Auth>(url, { method: "POST" }, { auth: getInitData(), retried: true })
     .then((auth) => {
       setSessionToken(auth.token ?? null);
       return auth;
     })
     .finally(() => {
-      refreshing = null;
+      delete refreshing[section];
     });
-  return refreshing;
+  return refreshing[section];
 }
 
 // ── DTO (зеркала pydantic-схем бэкенда) ──
@@ -276,7 +278,7 @@ export interface ProofAccepted {
 
 export const api = {
   /** Bootstrap/ре-auth: initData → сессия. Токен кладётся в localStorage автоматически. */
-  auth: () => refreshSession(),
+  auth: (section: AuthSection = "cinema") => refreshSession(section),
 
   /** Свежий статус доступа (опрос, пока чек «на проверке»). Новую сессию НЕ заводит. */
   me: () => request<Auth>("/api/me"),

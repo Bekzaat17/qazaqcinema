@@ -62,7 +62,7 @@ export default function MusicApp() {
     }
     setPhase("loading");
     try {
-      await api.auth();
+      await api.auth("music");
       setPhase("ready");
     } catch (error) {
       setPhase(error instanceof SessionExpiredError ? "session_expired" : "error");

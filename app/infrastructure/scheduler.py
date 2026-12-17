@@ -92,12 +92,14 @@ from app.application.services.music_chart_service import MusicChartService
 from app.application.services.quiz_service import QuizService
 from app.application.services.subscription_service import SubscriptionService
 from app.application.services.video_retention_service import VideoRetentionService
+from app.domain.analytics.music_report import render_music_report
 from app.domain.analytics.report import render_report
 from app.domain.analytics.search import MISSING_TOP
 from app.domain.analytics.weekly_report import render_weekly_report
 from app.domain.catalog.daily import TZ
 from app.domain.channel.holidays import POST_TIMES as HOLIDAY_POST_TIMES
 from app.domain.channel.holidays import review_notes
+from app.infrastructure.db.repositories.music_report import PgMusicReports
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +183,21 @@ async def _daily_report_job(container: AsyncContainer) -> None:
             # Никто из админов не получил сводку (не нажал /start / заблокировал бота).
             # Это не повод ронять джоб — цифры не потеряны, они всегда в БД.
             logger.warning("Ежедневный отчёт не доставлен ни одному админу")
+
+
+async def _music_report_job(container: AsyncContainer) -> None:
+    # Даже при догоняющем запуске окно заканчивается ровно в 22:00 Алматы.
+    until = datetime.now(REPORT_TZ).replace(
+        hour=REPORT_HOUR, minute=REPORT_MINUTE, second=0, microsecond=0,
+    )
+    async with container() as scope:
+        reports = await scope.get(PgMusicReports)
+        report = await reports.daily(until.astimezone(UTC))
+        notifier = await scope.get(TelegramNotifier)
+        try:
+            await notifier.notify_admins(render_music_report(report))
+        except AdminsUnreachableError:
+            logger.warning("Отчёт QazaqMusic не доставлен ни одному админу")
 
 
 async def _weekly_report_job(container: AsyncContainer) -> None:
@@ -343,6 +360,16 @@ def build_scheduler(
         # а не пропадёт до завтра; coalesce не даёт послать его дважды.
         misfire_grace_time=3600,
         coalesce=True,
+    )
+    # Разносим две сводки, чтобы не запускать обе агрегации одновременно.
+    scheduler.add_job(
+        _music_report_job,
+        CronTrigger(hour=REPORT_HOUR, minute=2, timezone=REPORT_TZ),
+        args=[container],
+        id="music_daily_report",
+        misfire_grace_time=3600,
+        coalesce=True,
+        max_instances=1,
     )
     scheduler.add_job(
         _weekly_report_job,

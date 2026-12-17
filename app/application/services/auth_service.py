@@ -26,7 +26,7 @@ class AuthService:
         self._events = events
         self._activity = activity
 
-    async def bootstrap(self, init_data: str) -> User:
+    async def bootstrap(self, init_data: str, *, music: bool = False) -> User:
         """Вход через `POST /api/auth` — то же, что `authenticate`, плюс событие «открыл».
 
         Событие пишем ИМЕННО здесь, а не в `authenticate`: ту дёргает ещё и
@@ -34,16 +34,17 @@ class AuthService:
         остался без сессионного токена (Redis лёг). Считали бы открытия там — метрика
         превратилась бы в счётчик HTTP-запросов.
 
-        Фронт зовёт `/api/auth` на запуске Mini App и ещё раз при 401 (протухшая сессия,
-        TTL 24 ч), так что «открытий» может быть чуть больше, чем реальных заходов.
-        Поэтому главная цифра отчёта — уникальные ЛЮДИ: на них ре-авторизация не влияет.
+        При переходе между разделами клиент сообщает, какой из них открылся.
+        Фоновое обновление сессии использует authenticate и не добавляет открытий.
 
         `meta` — источник захода по метке deep-link (`domain/analytics/source`); у захода
         из чата бота его нет.
         """
         user, tg_user = await self._login(init_data)
         await self._events.add(
-            user.telegram_id, EventKind.OPEN, meta=link_source(tg_user.start_param)
+            user.telegram_id,
+            EventKind.MUSIC_OPEN if music else EventKind.OPEN,
+            meta=link_source(tg_user.start_param),
         )
         return user
 

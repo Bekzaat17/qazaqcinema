@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Literal
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Header, HTTPException
@@ -22,6 +23,7 @@ async def authenticate(
     sessions: FromDishka[SessionStore],
     config: FromDishka[AppConfig],
     authorization: str = Header(..., description="Telegram WebApp initData"),
+    section: Literal["cinema", "music", "refresh"] = "cinema",
 ) -> AuthOut:
     """Bootstrap-вход по initData (HMAC) → заводим серверную сессию, отдаём токен.
 
@@ -32,7 +34,12 @@ async def authenticate(
     # реплей), а НЕ 500: без catch InitDataError всплывал необработанным (Internal Error),
     # и фронт валился в общий экран ошибки вместо понятного «откройте через Telegram».
     try:
-        user = await auth.bootstrap(authorization)
+        if section == "refresh":
+            user = await auth.authenticate(authorization)
+        elif section == "music":
+            user = await auth.bootstrap(authorization, music=True)
+        else:
+            user = await auth.bootstrap(authorization)
     except InitDataError as exc:
         raise HTTPException(status_code=401, detail="invalid_init_data") from exc
     token = await sessions.create(user.telegram_id, user.username)

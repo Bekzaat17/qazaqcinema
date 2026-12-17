@@ -59,6 +59,7 @@ class EventKind(StrEnum):
     # Музыка. `track_play` — началось прослушивание (в Mini App или трек ушёл в чат):
     # по нему считается хит-парад недели по РАЗНЫМ людям, а не по счётчику за всё время.
     # `track_upload` — слушатель добавил в каталог новый трек (каталог растёт сам).
+    MUSIC_OPEN = "music_open"  # вход в музыкальный раздел, без обновлений сессии
     TRACK_PLAY = "track_play"      # meta = id трека
     TRACK_UPLOAD = "track_upload"  # meta = id трека
 

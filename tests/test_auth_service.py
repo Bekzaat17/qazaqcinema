@@ -204,3 +204,11 @@ async def test_silence_about_write_access_does_not_revoke_it() -> None:
 
     assert user.bot_started_at == datetime(2026, 8, 20, tzinfo=UTC)
     assert events.added == []
+
+
+async def test_music_bootstrap_is_not_a_cinema_open() -> None:
+    events = FakeEvents()
+    service = _service(TelegramUser(id=7), _FakeUserRepo(), events)
+    await service.bootstrap("valid", music=True)
+    await service.authenticate("valid")
+    assert events.added == [(7, EventKind.MUSIC_OPEN, None)]

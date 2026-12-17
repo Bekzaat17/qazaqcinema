@@ -388,7 +388,7 @@ export default function App() {
 
   const handlePaid = useCallback(async () => {
     try {
-      const fresh = await api.auth();
+      const fresh = await api.auth("refresh");
       setAuth(fresh);
       if (fresh.has_access) clearPaymentReturn(fresh.telegram_id);
     } catch {

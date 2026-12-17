@@ -136,6 +136,7 @@ from app.infrastructure.db.repositories.music import (
     PgPlaylistRepository,
     PgTrackRepository,
 )
+from app.infrastructure.db.repositories.music_report import PgMusicReports
 from app.infrastructure.db.riddle_repositories import PgPublicationGate, PgRiddleAnswerRepository
 from app.infrastructure.images.cards_pillow import PillowCardRenderer
 from app.infrastructure.images.pillow import PillowImageProcessor
@@ -401,6 +402,7 @@ class RequestProvider(Provider):
     playlists_repo = provide(PgPlaylistRepository, provides=PlaylistRepository)
     music_requests_repo = provide(PgMusicRequestRepository, provides=MusicRequestRepository)
     music_chart_log = provide(PgMusicChartLog, provides=MusicChartLog)
+    music_reports = provide(PgMusicReports)
     music_catalog = provide(MusicCatalogService)
     music_library = provide(MusicLibraryService)
     playlists = provide(PlaylistService)
