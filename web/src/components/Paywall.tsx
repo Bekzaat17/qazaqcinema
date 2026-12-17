@@ -8,6 +8,7 @@ import { ApiError, api, type Movie, type Tariff, type UserStatus } from "../lib/
 import { perDay, tenge } from "../lib/format";
 import { haptic, openInvoice, openLink } from "../lib/telegram";
 import Button from "../ui/Button";
+import SubscriptionBenefits from "./SubscriptionBenefits";
 import Sheet from "../ui/Sheet";
 
 /** Реквизиты Kaspi из /initiate: любое поле может быть null → способ скрыт. */
@@ -117,7 +118,7 @@ export default function Paywall({ open, movie, heading, tariffs, onClose, onPend
             <h2 id="paywall-title" className="text-xl font-extrabold tracking-tight text-text">
               {movie ? `«${movie.title_kk}» көру үшін` : heading ?? "Жазылым рәсімдеу"}
             </h2>
-            <p className="mt-1 text-sm text-muted">Тарифті таңдап, төлеу тәсілін таңдаңыз.</p>
+            <SubscriptionBenefits />
 
             <div className="mt-4 flex flex-col gap-2.5">
               {tariffs.map((t) => (

@@ -9,6 +9,7 @@ import { daysLeft, formatDate, initials } from "../lib/format";
 import { getTelegramUser, haptic } from "../lib/telegram";
 import { weekLeftLabel } from "../lib/week";
 import Button from "../ui/Button";
+import SubscriptionBenefits from "./SubscriptionBenefits";
 import Sheet from "../ui/Sheet";
 
 interface ProfileSheetProps {
@@ -19,7 +20,7 @@ interface ProfileSheetProps {
   onSupport: () => void;
   onNotificationsChange: (enabled: boolean) => void;
   /** Открыть свой недельный фильм. null — выбор ещё не потрачен, открывать нечего. */
-  onOpenWeeklyPick: (() => void) | null;
+  onOpenWeeklyPick?: (() => void) | null;
 }
 
 export default function ProfileSheet({
@@ -60,7 +61,7 @@ export default function ProfileSheet({
 
         {/* Недельный выбор — только тем, у кого нет подписки: у подписчика его не
             существует, и строка про него была бы шумом на пустом месте. */}
-        {auth && !auth.has_access && <WeeklyPickRow auth={auth} onOpen={onOpenWeeklyPick} />}
+        {auth && !auth.has_access && onOpenWeeklyPick !== undefined && <WeeklyPickRow auth={auth} onOpen={onOpenWeeklyPick} />}
 
         {auth && (
           <div className="mt-3">
@@ -190,6 +191,7 @@ function StatusCard({ auth, onSubscribe }: { auth: Auth | null; onSubscribe: () 
           <BadgeCheck size={20} />
           <span className="font-semibold">Жазылым белсенді</span>
         </div>
+        <SubscriptionBenefits />
         {auth.expires_at && (
           <>
             <p className="mt-3 text-3xl font-extrabold text-text tabular">
@@ -224,10 +226,8 @@ function StatusCard({ auth, onSubscribe }: { auth: Auth | null; onSubscribe: () 
         <Sparkles size={20} className="text-brand" />
         <span className="font-semibold text-text">Жазылым жоқ</span>
       </div>
-      <p className="mt-2 mb-4 text-sm text-muted">
-        Барлық фильмдер мен аниме — қазақша дубляжбен. Жазылып, көруді бастаңыз.
-      </p>
-      <Button onClick={onSubscribe}>Жазылу</Button>
+      <SubscriptionBenefits />
+      <div className="mt-4"><Button onClick={onSubscribe}>Жазылу</Button></div>
     </div>
   );
 }

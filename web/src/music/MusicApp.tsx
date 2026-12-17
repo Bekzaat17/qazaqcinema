@@ -11,13 +11,16 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Clapperboard, Home, Library, PlusCircle, User, type LucideIcon } from "../ui-kit/adapters/icons";
 
+import { ProfileButton } from "../components/TopBar";
+import ProfileSheet from "../components/ProfileSheet";
+import SupportSheet from "../components/SupportSheet";
 import Paywall from "../components/Paywall";
 import WavePanel, { LockedWave } from "./WavePanel";
 import BotStartSheet from "../components/BotStartSheet";
 import { LoadError, NotInTelegram, SessionExpired } from "../components/States";
 import Toast from "../components/Toast";
 import { useTelegramBackButton } from "../hooks/useTelegramBackButton";
-import { ApiError, api, SessionExpiredError, type Tariff } from "../lib/api";
+import { ApiError, api, SessionExpiredError, type Auth, type Tariff } from "../lib/api";
 import { BOT_USERNAME, getInitData, haptic, openTelegramLink } from "../lib/telegram";
 import { Brand } from "../ui-kit";
 import AddView from "./AddView";
@@ -55,7 +58,7 @@ const TABS: { id: Tab; label: string; Icon: LucideIcon }[] = [
 ];
 
 export default function MusicApp() {
-  const [accessUntil, setAccessUntil] = useState(0);
+  const [initialAuth, setInitialAuth] = useState<Auth | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
 
   const bootstrap = useCallback(async () => {
@@ -66,7 +69,7 @@ export default function MusicApp() {
     setPhase("loading");
     try {
       const auth = await api.auth("music");
-      setAccessUntil(auth.has_access ? Date.parse(auth.expires_at ?? "") : 0);
+      setInitialAuth(auth);
       setPhase("ready");
     } catch (error) {
       setPhase(error instanceof SessionExpiredError ? "session_expired" : "error");
@@ -80,32 +83,55 @@ export default function MusicApp() {
   return (
     <LibraryProvider enabled={phase === "ready"}>
       <div className="mx-auto min-h-screen w-full max-w-[1024px] bg-bg pb-[calc(90px+var(--safe-bottom))]">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/5 bg-bg/80 px-4 py-3 backdrop-blur-xl">
-          <Brand product="music" compact />
-          <button
-            onClick={() => {
-              haptic.light();
-              navigateApp("cinema");
-            }}
-            aria-label="Кинотеатрға өту"
-            className="ui-switch-entry"
-          >
-            <Clapperboard size={17} />
-            <span>Кино</span>
-          </button>
-        </header>
+        {phase !== "ready" && <MusicHeader />}
         {phase === "loading" && <div className="py-24 text-center text-muted">Жүктелуде…</div>}
         {phase === "error" && <LoadError onRetry={() => void bootstrap()} />}
         {phase === "no_telegram" && <NotInTelegram browseHref="/music" browseLabel="Әндерді қарау" />}
         {phase === "session_expired" && <SessionExpired />}
-        {phase === "ready" && <MusicScreens initialExpiry={accessUntil} />}
+        {phase === "ready" && initialAuth && <MusicScreens initialAuth={initialAuth} />}
       </div>
     </LibraryProvider>
   );
 }
 
-function MusicScreens({ initialExpiry }: { initialExpiry: number }) {
-  const [expiry, setExpiry] = useState(initialExpiry);
+function MusicHeader({ status = "new", onProfile }: { status?: Auth["status"]; onProfile?: () => void }) {
+  return (
+    <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/5 bg-bg/80 px-4 py-3 backdrop-blur-xl">
+      <Brand product="music" compact />
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          onClick={() => {
+            haptic.light();
+            navigateApp("cinema");
+          }}
+          aria-label="Кинотеатрға өту"
+          className="ui-switch-entry"
+        >
+          <Clapperboard size={17} />
+          <span>Кино</span>
+        </button>
+        {onProfile && <ProfileButton status={status} onProfile={onProfile} />}
+      </div>
+    </header>
+  );
+}
+
+function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
+  const [auth, setAuth] = useState(initialAuth);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
+  const expiry = auth.has_access ? Date.parse(auth.expires_at ?? "") : 0;
+  const expire = useCallback(() => {
+    setAuth(prev => ({ ...prev, has_access: false, status: "expired" }));
+  }, []);
+  useEffect(() => {
+    if (!profileOpen) return;
+    let cancelled = false;
+    void api.me().then(me => {
+      if (!cancelled) setAuth(prev => ({ ...me, notifications_enabled: prev.notifications_enabled }));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [profileOpen]);
   const subscribed = expiry > Date.now();
   useEffect(() => {
     if (!expiry) return;
@@ -113,7 +139,7 @@ function MusicScreens({ initialExpiry }: { initialExpiry: number }) {
     function check() {
       window.clearTimeout(timer);
       const remaining = expiry - Date.now();
-      if (remaining <= 0) setExpiry(0);
+      if (remaining <= 0) expire();
       else timer = window.setTimeout(check, Math.min(remaining + 50, 86400000));
     }
     check();
@@ -122,7 +148,7 @@ function MusicScreens({ initialExpiry }: { initialExpiry: number }) {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [expiry]);
+  }, [expiry, expire]);
   const [tab, setTab] = useState<Tab>("home");
   const [home, setHome] = useState<MusicHome | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -371,7 +397,7 @@ function MusicScreens({ initialExpiry }: { initialExpiry: number }) {
           await subscribe();
           return;
         }
-        setExpiry(Date.parse(me.expires_at));
+        setAuth(me);
       } catch {
         setToast("Жазылымды тексеру мүмкін болмады");
         return;
@@ -394,33 +420,36 @@ function MusicScreens({ initialExpiry }: { initialExpiry: number }) {
     setTariffs(null);
     try {
       const me = await api.me();
-      setExpiry(me.has_access ? Date.parse(me.expires_at ?? "") : 0);
+      setAuth(me);
       setStation(prev => ({ key: prev.key + 1, seeds: [] }));
       setToast(me.has_access ? "Жазылым белсенді" : "Жазылым тексерілуде");
     } catch { setToast("Жазылымды тексеру мүмкін болмады"); }
   }
 
   // «Назад» Telegram закрывает верхний оверлей.
-  const overlayOpen = Boolean(tariffs || sheetTrack || pickerTrack || prompt || botSheet || openList || openTrack);
+  const overlayOpen = Boolean(profileOpen || supportOpen || tariffs || sheetTrack || pickerTrack || prompt || botSheet || openList || openTrack);
   const closeTop = useCallback(() => {
-    if (tariffs) setTariffs(null);
+    if (profileOpen) setProfileOpen(false);
+    else if (supportOpen) setSupportOpen(false);
+    else if (tariffs) setTariffs(null);
     else if (botSheet) setBotSheet(false);
     else if (prompt) setPrompt(null);
     else if (pickerTrack) setPickerTrack(null);
     else if (sheetTrack) setSheetTrack(null);
     else if (openTrack !== null) setOpenTrack(null);
     else if (openList) setOpenList(null);
-  }, [tariffs, botSheet, prompt, pickerTrack, sheetTrack, openTrack, openList]);
+  }, [profileOpen, supportOpen, tariffs, botSheet, prompt, pickerTrack, sheetTrack, openTrack, openList]);
   useTelegramBackButton(overlayOpen, closeTop);
 
   return (
     <>
+      <MusicHeader status={auth.status} onProfile={() => setProfileOpen(true)} />
       {tab === "home" && (
         <HomeView
           key={station.key}
           wave={subscribed ? <WavePanel seed={station.seeds}
             onStarted={() => setStation(prev => prev.key === station.key ? { ...prev, seeds: [] } : prev)} busy={sending} onSend={send} onMore={setSheetTrack}
-            onDenied={() => setExpiry(0)} onToast={setToast} />
+            onDenied={expire} onToast={setToast} />
             : <LockedWave onOpen={() => void startWave([])} />}
           home={home}
           collections={collections}
@@ -516,6 +545,15 @@ function MusicScreens({ initialExpiry }: { initialExpiry: number }) {
 
       {sentCount !== null && <SentBar count={sentCount} onClose={clearSent} />}
 
+      <ProfileSheet
+        open={profileOpen}
+        auth={auth}
+        onClose={() => setProfileOpen(false)}
+        onSubscribe={() => { setProfileOpen(false); void subscribe(); }}
+        onSupport={() => { setProfileOpen(false); setSupportOpen(true); }}
+        onNotificationsChange={enabled => setAuth(prev => ({ ...prev, notifications_enabled: enabled }))}
+      />
+      <SupportSheet open={supportOpen} onClose={() => setSupportOpen(false)} onSent={setToast} onError={setToast} />
       {tariffs && <Paywall open heading="QazaqCinema жазылымы" movie={null} tariffs={tariffs} onClose={() => setTariffs(null)}
         onPending={afterPayment} onPaid={afterPayment} onError={setToast} />}
       <TrackSheet

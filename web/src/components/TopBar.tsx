@@ -19,7 +19,6 @@ export default function TopBar({
   status: UserStatus;
   onProfile: () => void;
 }) {
-  const dot = STATUS_DOT[status];
   const inTelegram = Boolean(getInitData());
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/5 bg-bg/80 px-4 py-3 backdrop-blur-xl">
@@ -42,22 +41,29 @@ export default function TopBar({
           <Headphones size={17} />
           <span>Музыка</span>
         </a>
-        <button
-          onClick={() => {
-            haptic.light();
-            onProfile();
-          }}
-          aria-label="Профиль"
-          className="relative rounded-full p-1.5 text-muted transition-colors active:bg-elevated active:text-text"
-        >
-          <CircleUserRound size={26} strokeWidth={1.75} />
-          {dot && (
-            <span
-              className={`absolute right-1 top-1 h-2.5 w-2.5 rounded-full ring-2 ring-bg ${dot}`}
-            />
-          )}
-        </button>
+        <ProfileButton status={status} onProfile={onProfile} />
       </div>
     </header>
+  );
+}
+
+export function ProfileButton({ status, onProfile }: { status: UserStatus; onProfile: () => void }) {
+  const dot = STATUS_DOT[status];
+  return (
+    <button
+      onClick={() => {
+        haptic.light();
+        onProfile();
+      }}
+      aria-label="Профиль"
+      className="relative rounded-full p-1.5 text-muted transition-colors active:bg-elevated active:text-text"
+    >
+      <CircleUserRound size={26} strokeWidth={1.75} />
+      {dot && (
+        <span
+          className={`absolute right-1 top-1 h-2.5 w-2.5 rounded-full ring-2 ring-bg ${dot}`}
+        />
+      )}
+    </button>
   );
 }
