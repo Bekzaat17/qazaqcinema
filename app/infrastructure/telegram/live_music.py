@@ -24,32 +24,45 @@ from app.domain.music.track import UNKNOWN_PERFORMER, UNTITLED, AudioUpload, tra
 
 SESSION = Path("/var/lib/qzsearch/session.json")
 LOG = logging.getLogger(__name__)
+# Аудит публичных источников 17.12.2026. Тематические каналы получают
+# приоритет по исполнителю и одно место в общей ротации.
 KZ_CHANNELS = (
-    "ANDERQM", "KarakesekRap", "music909mu", "music_kazakh", "kazakhhhhhh011",
-    "livemusickz", "kzmp3_kz", "janaander2022", "elita_music_kz", "hit_kz",
-    "aidosik_music", "music_ala_kz", "qazaqmusickz", "kazakhshamusic", "toiskiepesnii",
-    "ander_kazaksha_muzykalar", "zhanaander16", "qazaqsha_vibe_music", "kzpesni",
-    "vipkazakhi_017", "qazaqsha_xit_ander", "kazakhskie_pesni", "musik_kz17",
-    "qazaq_pop", "qazaqmusic", "kazakh_toymusic", "QazaQ_MUSICS", "qazaqalliancemusic",
+    "livemusickz", "livemusickz2", "kazaksha_muzykalar_ander8", "kazamusic2026", "anderqm",
+    "elita_music_kz", "kzmp3_kz", "muzikalar_kazaksha", "aidosik_music", "kazakhmusickz",
+    "nkkzcar", "kazakhhhhhh011", "musik_kz17", "kz_auen", "qazaqsh", "baqyt_qushagynda",
+    "vipkazakhi_017",
 )
 OTHER_CHANNELS = (
-    "shazam_top200", "mirhit", "topchartvk", "New_Music_Only", "mouzon_music",
-    "topmyz2020", "shakemuz", "muzykatg", "raprussia52", "pesni_treki_novye",
-    "top_muzyaka", "top_mus_tv", "muzukarussia", "muzzz_love", "oldrussianraps",
-    "rapmusik_playlist", "music_treki_pesni_new", "repirock", "muzzz_uka",
-    "topmuziktmn", "muzyka_tops", "nmuz2024", "sound_vibes_00",
+    "muzzz_love", "top_muzyaka", "muzukarussia", "livemusicrus", "muzykatg", "oldrussianraps",
+    "rapmusik_playlist", "muzika20199", "russkie_luchshie_s_tt_toka", "pesni_treki_novye",
+    "muzikarussia2020", "b4st4rdsky", "khity3", "soundtraap", "topmuziktmn",
+    "popularity_english_songs", "music_treki_pesni_new", "myza_top", "english_songs0",
+    "myothermusicc",
+)
+FOCUSED_CHANNELS = (
+    "miyagi_black", "miyagi_hajime_andy_panda", "animeesong", "miyagi_blacke", "tameimpeak",
+    "kanye_west_music_nn", "myiagiandypanda", "miyagi_back", "qrkkrbvv", "miyagi_endspiel_tg",
+    "bastaaudio", "ander_kazaksha_muzykalar", "music_ala_kz", "elita_kz_music", "karakesekrap",
+    "janaga_music", "jollyboborchestra", "ander_muzykalar_kazaksha", "qazaqsha_vibe_music",
+    "miyagi_abzalov95", "vernyi023", "karakesek_16", "gulbanu200",
 )
 ARTIST_CHANNELS = (
-    ("RaiM", ("raim_music_07",)),
-    ("Miyagi", ("miyagi_hajime_andy_panda", "miyagi_black")),
-    ("Andy Panda", ("miyagi_hajime_andy_panda",)),
-    ("Xcho", ("xcho_officiall", "miyagi_xcho_mx")),
-    ("Jah Khalib", ("jahkhalibtme",)),
-    ("Қаракесек", ("qarakesek_muzik", "KarakesekRap")),
-    ("Төреғали", ("toregali_toreali_ttt",)),
-    ("Скриптонит", ("scrip_fans", "realscrippnews", "skrypit")),
-    ("The Neighbourhood", ("the_nbhd_music", "theneighbourhoodsongss")),
-    ("Arctic Monkeys", ("allsongarcticmonkeys", "arctick_monkeys")),
+    ("Қайрат Нұртас", ("kazamusic2026", "kz_auen")),
+    ("Sadraddin", ("kazakhmusickz", "kazaksha_muzykalar_ander8", "baqyt_qushagynda")),
+    ("Қаракесек", ("qrkkrbvv", "karakesek_16")),
+    ("Төреғали", ("gulbanu200",)),
+    ("Abzal Uteshov", ("kazakhmusickz", "baqyt_qushagynda")),
+    ("V $ X V PRiNCE", ("vernyi023", "topmuziktmn")),
+    ("Miyagi", (
+        "miyagi_black", "miyagi_hajime_andy_panda", "myiagiandypanda", "miyagi_endspiel_tg",
+    )),
+    ("Эндшпиль", ("miyagi_black", "miyagi_blacke", "miyagi_endspiel_tg", "miyagi_abzalov95")),
+    ("Andy Panda", ("miyagi_hajime_andy_panda", "miyagi_black")),
+    ("Xcho", ("janaga_music",)),
+    ("Janaga", ("janaga_music",)),
+    ("Баста", ("bastaaudio",)),
+    ("Guf", ("oldrussianraps", "bastaaudio")),
+    ("Kanye West", ("kanye_west_music_nn",)),
 )
 CHANNEL_LIMIT = 16
 RESULT_LIMIT = 8
@@ -77,9 +90,15 @@ def fallback_handles(query: str) -> list[str]:
     normalized = match_text(query)
     pool = [handle for pair in zip_longest(first, second) for handle in pair if handle]
     tail = pool[4:]
-    start = int.from_bytes(hashlib.sha256(normalized.encode()).digest()[:2], "big") % len(tail)
+    digest = hashlib.sha256(normalized.encode()).digest()
+    start = int.from_bytes(digest[:2], "big") % len(tail)
     preferred = [h for handles in artist_channels(query).values() for h in handles]
-    return list(dict.fromkeys(preferred + pool[:4] + tail[start:] + tail[:start]))
+    # Одно место в ротации для тематического канала, остальные — при совпадении артиста.
+    rotated = tail[start:] + tail[:start]
+    if not preferred and FOCUSED_CHANNELS:
+        index = digest[2] % len(FOCUSED_CHANNELS)
+        rotated.insert(3, FOCUSED_CHANNELS[index])
+    return list(dict.fromkeys(preferred + pool[:4] + rotated + list(FOCUSED_CHANNELS)))
 
 
 class Source(BaseModel):

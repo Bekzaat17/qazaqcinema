@@ -366,9 +366,17 @@ def test_file_metadata_fallback():
 
 
 def test_rotating_channels():
-    assert tg.fallback_handles("Skryptonite Москва")[0] == "scrip_fans"
-    assert tg.fallback_handles("Мияги Minor")[0] == "miyagi_hajime_andy_panda"
-    assert len(set(tg.fallback_handles("Жол"))) >= 50
+    assert tg.fallback_handles("Kairat Nurtas Ауру")[0] == "kazamusic2026"
+    assert tg.fallback_handles("Мияги Minor")[0] == "miyagi_black"
+    channels = (*tg.KZ_CHANNELS, *tg.OTHER_CHANNELS, *tg.FOCUSED_CHANNELS)
+    handles = {handle.lower() for handle in channels}
+    assert len(channels) == len(handles) == 60
+    for artist, group in tg.ARTIST_CHANNELS:
+        assert set(group) <= handles
+        assert tg.fallback_handles(artist)[0] == group[0]
+    for query in ("Жол", "Қаракесек", "Miyagi", "Arctic Monkeys"):
+        selection = tg.fallback_handles(query)
+        assert set(selection) == handles and len(selection) == 60
     assert tg.fallback_handles("Жол") != tg.fallback_handles("Алматы")
 
 
@@ -391,8 +399,8 @@ async def test_bounded_channel_lookup():
 
     search = tg.LiveSearch()
     search.client = Client()
-    assert not await search.find("Arctic Monkeys Do I Wanna Know")
-    assert visited[0] == ("allsongarcticmonkeys", "Wanna")
+    assert not await search.find("Kanye West Home")
+    assert visited[0] == ("kanye_west_music_nn", "Home")
     assert len(visited) == 16
 
 
