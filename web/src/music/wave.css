@@ -5,41 +5,16 @@
   color: #fff;
   padding-bottom: 8px;
 }
-.qm-silk {
+.qm-orb {
   display: block;
-  width: 100%;
-  height: clamp(132px, 43vw, 260px);
-  position: relative;
-  overflow: hidden;
+  width: min(212px, 58vw);
+  height: auto;
+  aspect-ratio: 1;
+  margin-inline: auto;
+  background:
+    radial-gradient(ellipse 37.5% 37.5% at 38% 56.5%, #6422ff55, #6422ff23 57%, transparent),
+    radial-gradient(ellipse 37.5% 37.5% at 62% 44%, #dc208a55, #dc208a23 57%, transparent);
   mix-blend-mode: screen;
-}
-.qm-stream {
-  position: absolute;
-  inset: 0;
-}
-/* Copies are one viewport apart. Fade only the incoming edge over the
-   opaque previous tile so the original strands stay bright at the join. */
-.qm-stream::before,
-.qm-stream > span,
-.qm-stream::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 -20%;
-  width: 120%;
-  background: url("./art/wave.webp") center / 100% 100% no-repeat;
-}
-.qm-stream > span,
-.qm-stream::after {
-  left: 80%;
-  -webkit-mask-image: linear-gradient(to right, transparent, black calc(100% / 6));
-  mask-image: linear-gradient(to right, transparent, black calc(100% / 6));
-}
-.qm-stream::after { left: 180%; }
-@keyframes qm-travel {
-  to { transform: translateX(-100%); }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .qm-stream { animation: qm-travel 10s linear infinite; }
 }
 .qm-player {
   background: radial-gradient(ellipse 55% 42% at 50% 34%, #48275d61, transparent);
