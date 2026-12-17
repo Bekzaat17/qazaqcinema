@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from app.domain.music.discovery import AUDIO_MIMES
 from app.domain.music.mix_data import CHART_SOURCES, MIX_DATA
 from app.domain.music.search import fold
 from scripts import music
@@ -97,7 +98,7 @@ def read_sources(tracks, path):
 
 
 def match_post(post, index):
-    if (not post.audio or post.noforwards or post.audio.mime_type != "audio/mpeg"
+    if (not post.audio or post.noforwards or post.audio.mime_type not in AUDIO_MIMES
             or not 0 < post.audio.size <= 50_000_000 or (post.file.duration or 0) < 10):
         return None
     performer, title = post.file.performer, post.file.title

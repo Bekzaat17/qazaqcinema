@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -187,11 +188,58 @@ async def telegram_download(client, url, dest):
     channel = await client.get_entity(match[1])
     if not getattr(channel, "broadcast", False) or getattr(channel, "noforwards", False):
         raise ValueError("Нужен публичный канал без защиты от копирования")
+    if not __package__ and str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from app.domain.music.discovery import AUDIO_MIMES
+
     post = await client.get_messages(channel, ids=int(match[2]))
-    if (not post or post.noforwards or not post.audio or post.audio.mime_type != "audio/mpeg"
+    if (not post or post.noforwards or not post.audio or post.audio.mime_type not in AUDIO_MIMES
             or not 0 < post.audio.size <= 50_000_000):
-        raise ValueError("Нет доступного MP3 в этом посте")
+        raise ValueError("Нет доступного MP3 или M4A в этом посте")
     await download_post(client, post, dest)
+
+
+def prepare_audio(source, dest, expected_duration=None):
+    """Размер уже сверен с Telegram. Определяем контейнер по байтам, а не расширению."""
+    with source.open("rb") as audio:
+        is_mp4 = audio.read(8)[4:] == b"ftyp"
+    if not is_mp4:
+        seconds = validate(source)
+        if expected_duration is not None and abs(seconds - expected_duration) > 3:
+            raise ValueError("Длительность MP3 не соответствует посту")
+        source.replace(dest)
+        return
+
+    try:
+        from imageio_ffmpeg import get_ffmpeg_exe
+    except ImportError as exc:
+        raise ValueError("Для MP4 установите imageio-ffmpeg в .music/venv") from exc
+    from mutagen import MutagenError
+    from mutagen.mp4 import MP4
+
+    try:
+        actual = MP4(source).info.length
+    except MutagenError as exc:
+        raise ValueError("Повреждённый MP4") from exc
+    if not 10 <= actual <= 3600:
+        raise ValueError("Недопустимая длительность MP4")
+    # Некоторые посты имеют ошибочное время. Сверяем длину после полного
+    # декодирования с аудиодорожкой исходного контейнера, а не только с тегом.
+    if expected_duration is not None and abs(actual - expected_duration) > 3:
+        logger.warning("%s: Telegram %s с, MP4 %.1f с", dest.name, expected_duration, actual)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+        converted = Path(folder) / "audio.mp3"
+        subprocess.run([
+            get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror", "-threads", "1",
+            "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0",
+            "-i", str(source), "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1",
+            "-c:a", "libmp3lame", "-b:a", "192k", "-ac", "2", "-fs", "50000000",
+            str(converted),
+        ], check=True, timeout=150)
+        if abs(validate(converted) - actual) > 3:
+            raise ValueError("Неполное декодирование MP4")
+        converted.replace(dest)
+        logger.info("%s: MP4 → MP3, %.1f с", dest.name, actual)
 
 
 async def download_post(client, post, dest, *, expected_duration=None):
@@ -201,10 +249,7 @@ async def download_post(client, post, dest, *, expected_duration=None):
             await client.download_media(post, file=output)
         if temp.stat().st_size != post.audio.size:
             raise ValueError("Неполная загрузка")
-        seconds = validate(temp)
-        if expected_duration is not None and abs(seconds - expected_duration) > 3:
-            raise ValueError("Длительность MP3 не соответствует посту")
-        temp.replace(dest)
+        await asyncio.to_thread(prepare_audio, temp, dest, expected_duration)
     finally:
         temp.unlink(missing_ok=True)
 

@@ -16,6 +16,8 @@ import re
 import unicodedata
 from functools import lru_cache
 
+from app.domain.music.discovery import ARTIST_FORMS, clean_label
+
 _CYRILLIC = {
     "а": "a", "ә": "a", "б": "b", "в": "v", "г": "g", "ғ": "g", "д": "d", "е": "e",
     "ё": "e", "ж": "zh", "з": "z", "и": "i", "й": "i", "і": "i", "к": "k", "қ": "k",
@@ -61,10 +63,10 @@ _LABEL = re.compile(
 _ALIASES = {
     fold(alias): fold(name)
     for alias, name in (
+        *ARTIST_FORMS,
         ("Нұржан Керменбаев", "Nurzhan Kermenbayev"),
         ("Қамшат Жолдыбаева", "Kamshat Zholdybayeva"),
         ("Энди Панда", "Andy Panda"),
-        ("Скриптонит", "Skryptonite"),
         ("Scriptonite", "Skryptonite"),
         ("The NBHD", "The Neighbourhood"),
     )
@@ -75,7 +77,7 @@ _ALIAS_PATTERN = re.compile(r"\b(?:" + "|".join(map(re.escape, _ALIASES)) + r")\
 
 @lru_cache(maxsize=1024)
 def match_text(text: str) -> str:
-    value = _CREDIT.sub(" ", _LABEL.sub("", text.strip()))
+    value = _CREDIT.sub(" ", _LABEL.sub("", clean_label(text)))
     return _ALIAS_PATTERN.sub(lambda m: _ALIASES[m[0]], fold(value))
 
 

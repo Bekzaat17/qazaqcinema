@@ -19,6 +19,7 @@ from aiogram.exceptions import (
 from aiogram.types import Message
 from pydantic import BaseModel
 
+from app.domain.music.discovery import AUDIO_MIMES, alternate_query
 from app.domain.music.search import exact_song, match_text, related_song
 from app.domain.music.track import UNKNOWN_PERFORMER, UNTITLED, AudioUpload, track_key, track_name
 
@@ -121,7 +122,7 @@ def candidate(ch: Any, msg: Any, query: str) -> Source | None:
         public_channel(ch)
         and getattr(msg.peer_id, "channel_id", None) == ch.id
         and msg.audio and not msg.noforwards
-        and msg.audio.mime_type == "audio/mpeg" and 0 < msg.audio.size <= 50_000_000
+        and msg.audio.mime_type in AUDIO_MIMES and 0 < msg.audio.size <= 50_000_000
         and 10 <= (msg.file.duration or 0) <= 3600
     ):
         return None
@@ -202,29 +203,36 @@ class LiveSearch:
 
         hits: dict[str, Source] = {}
         deadline = time.monotonic() + 9
-        try:
-            result = await self.client(SearchGlobalRequest(
-                q=query, filter=InputMessagesFilterMusic(), broadcasts_only=True,
-                min_date=None, max_date=None, offset_rate=0, offset_peer=InputPeerEmpty(),
-                offset_id=0, limit=45,
-            ))
-            peers = {ch.id: ch for ch in result.chats}
-            for msg in result.messages:
-                ch = peers.get(getattr(msg.peer_id, "channel_id", None))
-                if row := candidate(ch, msg, query):
-                    hits.setdefault(row.key, row)
-        except FloodWaitError:
-            raise
-        except RPCError:
-            LOG.info("Общий поиск недоступен, пробуем публичные каналы")
-
         def ranked() -> list[Source]:
             return sorted(hits.values(), key=lambda r: (
                 not exact_song(query, r.performer, r.title), len(r.key),
             ))[:RESULT_LIMIT]
 
-        if any(exact_song(query, row.performer, row.title) for row in hits.values()):
-            return ranked()
+        # Второй вариант занимает место одного поиска каналов. Суммарно не
+        # больше трёх запросов до обхода и 45 сообщений общего поиска.
+        alternate = alternate_query(query)
+        variants = [(query, 30), (alternate, 15)] if alternate else [(query, 45)]
+        for text, limit in variants:
+            if time.monotonic() >= deadline:
+                break
+            try:
+                result = await self.client(SearchGlobalRequest(
+                    q=text, filter=InputMessagesFilterMusic(), broadcasts_only=True,
+                    min_date=None, max_date=None, offset_rate=0, offset_peer=InputPeerEmpty(),
+                    offset_id=0, limit=limit,
+                ))
+                peers = {ch.id: ch for ch in result.chats}
+                for msg in result.messages:
+                    ch = peers.get(getattr(msg.peer_id, "channel_id", None))
+                    if row := candidate(ch, msg, query):
+                        hits.setdefault(row.key, row)
+            except FloodWaitError:
+                raise
+            except RPCError:
+                LOG.info("Общий поиск недоступен, пробуем публичные каналы")
+                break
+            if any(exact_song(query, row.performer, row.title) for row in hits.values()):
+                return ranked()
 
         parts = re.findall(r"[^\W_]+", query)
         term = max(parts, key=len, default=query)
@@ -234,7 +242,8 @@ class LiveSearch:
         title_words = [word for word in parts if match_text(word) not in artist_words]
         title_term = max(title_words, key=len, default=term)
         channels: dict[str, Any] = {}
-        for phrase in dict.fromkeys((query, term)):
+        phrases = (query, term) if not alternate else (query.split(" — ")[0],)
+        for phrase in dict.fromkeys(phrases):
             if len(channels) >= 6 or time.monotonic() >= deadline:
                 break
             try:
@@ -419,7 +428,7 @@ async def import_post(bot: Bot, archive: int, row: Source) -> tuple[AudioUpload,
             return None
         post = copied
     audio = post.audio
-    if (audio and audio.mime_type == "audio/mpeg" and not post.has_protected_content
+    if (audio and audio.mime_type in AUDIO_MIMES and not post.has_protected_content
             and audio.file_size == row.size and audio.duration == row.duration_sec):
         upload = AudioUpload(
             audio.file_id, audio.file_unique_id, audio.duration, audio.title, audio.performer,

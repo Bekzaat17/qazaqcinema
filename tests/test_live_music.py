@@ -417,3 +417,33 @@ async def test_exact_global_result_skips_channel_requests():
 
 def test_original_credit_order():
     assert tg.exact_song("Miyagi Minor feat. Andy Panda", "Miyagi", "Minor (feat. Andy Panda)")
+
+
+async def test_alternate_spelling_with_m4a_and_no_file_download():
+    ch, msg = sample()
+    msg.file.performer = None
+    msg.file.title = "Люся Чеботина — Солнце Монако"
+    msg.audio.mime_type = "audio/mp4"
+    queries = []
+
+    class Client:
+        async def __call__(self, request):
+            queries.append((request.q, request.limit))
+            matches = [msg] if request.q.startswith("Люся") else []
+            return SimpleNamespace(chats=[ch], messages=matches)
+
+    worker = tg.LiveSearch()
+    worker.client = Client()
+    rows = await worker.find("Lusia Chebotina Солнце Монако")
+    assert queries == [
+        ("Lusia Chebotina Солнце Монако", 30), ("Люся Чеботина Солнце Монако", 15),
+    ]
+    assert len(rows) == 1 and rows[0].title == "Солнце Монако"
+    bot = make_bot()
+    audio = bot.forward_message.return_value.audio
+    audio.title, audio.performer, audio.mime_type = msg.file.title, None, "audio/mp4"
+    upload, _ = await tg.import_post(bot, -1004444, rows[0])
+    assert upload.mime_type == "audio/mp4"
+    bot.download.assert_not_called()
+    msg.audio.mime_type = "video/mp4"
+    assert tg.candidate(ch, msg, "") is None

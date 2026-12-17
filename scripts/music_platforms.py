@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from app.domain.music.discovery import AUDIO_MIMES
 from scripts import chart_import as ci
 from scripts import music
 from scripts import music_discovery as discovery
@@ -33,7 +34,7 @@ def audio_key(artist, title):
 
 
 def post_track(post):
-    if (not post.audio or post.noforwards or post.audio.mime_type != "audio/mpeg"
+    if (not post.audio or post.noforwards or post.audio.mime_type not in AUDIO_MIMES
             or not 0 < post.audio.size <= 50_000_000 or (post.file.duration or 0) < 10):
         return None
     artist = post.file.performer
