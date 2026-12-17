@@ -331,3 +331,81 @@ async def test_floodwait_pauses_transfers_and_search(monkeypatch):
     assert await tg.live.search("Ауру") is None
     client.get_messages.assert_awaited_once()
     client.forward_messages.assert_not_called()
+
+
+@pytest.mark.parametrize("query,artist,title", [
+    ("Скриптонит Москва", "Skryptonite", "Москва (Official Music Video)"),
+    ("The NBHD — Reflections", "The Neighbourhood", "Reflections [320 kbps]"),
+    ("Мияги x Энди Панда Minor", "Miyagi & Andy Panda", "Minor"),
+    ("Ауру", "Қайрат Нұртас", "Қайрат Нұртас — Ауру"),
+    ("ShapeOfYou", "Ed Sheeran", "Shape of You"),
+    ("Minor", "Miyagi", "Minor (feat. Andy Panda)"),
+    ("Miyagi & Andy Panda Minor", "Miyagi", "Minor (feat. Andy Panda)"),
+])
+def test_search_metadata(query, artist, title):
+    assert tg.exact_song(query, artist, title)
+    ch, msg = sample()
+    msg.file.performer, msg.file.title = artist, title
+    assert tg.candidate(ch, msg, query) is not None
+
+
+@pytest.mark.parametrize("version", ["Remix", "Cover", "Live", "Slowed"])
+def test_distinct_versions(version):
+    assert not tg.exact_song("Minor", "Miyagi", f"Minor ({version})")
+
+
+def test_file_metadata_fallback():
+    ch, msg = sample()
+    msg.file.performer = msg.file.title = None
+    msg.file.name = "Unknown.mp3"
+    assert tg.candidate(ch, msg, "Unknown") is None
+    msg.file.name = "Miyagi_&_Andy_Panda_-_Minor.mp3"
+    row = tg.candidate(ch, msg, "Minor")
+    assert row and row.performer == "Miyagi & Andy Panda" and row.title == "Minor"
+    assert tg.candidate(ch, msg, "") == row
+
+
+def test_rotating_channels():
+    assert tg.fallback_handles("Skryptonite Москва")[0] == "scrip_fans"
+    assert tg.fallback_handles("Мияги Minor")[0] == "miyagi_hajime_andy_panda"
+    assert len(set(tg.fallback_handles("Жол"))) >= 50
+    assert tg.fallback_handles("Жол") != tg.fallback_handles("Алматы")
+
+
+async def test_bounded_channel_lookup():
+    visited = []
+
+    class Client:
+        async def __call__(self, request):
+            return SimpleNamespace(chats=[], messages=[], results=[])
+
+        async def get_entity(self, handle):
+            ch, _ = sample()
+            ch.username = handle
+            return ch
+
+        async def iter_messages(self, peer, **kwargs):
+            visited.append((peer.username, kwargs["search"]))
+            for item in ():
+                yield item
+
+    search = tg.LiveSearch()
+    search.client = Client()
+    assert not await search.find("Arctic Monkeys Do I Wanna Know")
+    assert visited[0] == ("allsongarcticmonkeys", "Wanna")
+    assert len(visited) == 16
+
+
+async def test_exact_global_result_skips_channel_requests():
+    ch, msg = sample()
+    msg.file.title = "Ауру (Official Audio)"
+    worker = tg.LiveSearch()
+    worker.client = AsyncMock(return_value=SimpleNamespace(chats=[ch], messages=[msg]))
+    rows = await worker.find("Ауру")
+    assert len(rows) == 1
+    worker.client.assert_awaited_once()
+    worker.client.get_entity.assert_not_called()
+
+
+def test_original_credit_order():
+    assert tg.exact_song("Miyagi Minor feat. Andy Panda", "Miyagi", "Minor (feat. Andy Panda)")

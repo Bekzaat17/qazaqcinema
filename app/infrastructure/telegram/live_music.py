@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import time
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -18,18 +19,37 @@ from aiogram.exceptions import (
 from aiogram.types import Message
 from pydantic import BaseModel
 
-from app.domain.music.search import exact_song, fold
-from app.domain.music.track import AudioUpload, track_key, track_name
+from app.domain.music.search import exact_song, match_text, related_song
+from app.domain.music.track import UNKNOWN_PERFORMER, UNTITLED, AudioUpload, track_key, track_name
 
 SESSION = Path("/var/lib/qzsearch/session.json")
 LOG = logging.getLogger(__name__)
 KZ_CHANNELS = (
     "ANDERQM", "KarakesekRap", "music909mu", "music_kazakh", "kazakhhhhhh011",
+    "livemusickz", "kzmp3_kz", "janaander2022", "elita_music_kz", "hit_kz",
+    "aidosik_music", "music_ala_kz", "qazaqmusickz", "kazakhshamusic", "toiskiepesnii",
+    "ander_kazaksha_muzykalar", "zhanaander16", "qazaqsha_vibe_music", "kzpesni",
+    "vipkazakhi_017", "qazaqsha_xit_ander", "kazakhskie_pesni", "musik_kz17",
     "qazaq_pop", "qazaqmusic", "kazakh_toymusic", "QazaQ_MUSICS", "qazaqalliancemusic",
 )
 OTHER_CHANNELS = (
     "shazam_top200", "mirhit", "topchartvk", "New_Music_Only", "mouzon_music",
     "topmyz2020", "shakemuz", "muzykatg", "raprussia52", "pesni_treki_novye",
+    "top_muzyaka", "top_mus_tv", "muzukarussia", "muzzz_love", "oldrussianraps",
+    "rapmusik_playlist", "music_treki_pesni_new", "repirock", "muzzz_uka",
+    "topmuziktmn", "muzyka_tops", "nmuz2024", "sound_vibes_00",
+)
+ARTIST_CHANNELS = (
+    ("RaiM", ("raim_music_07",)),
+    ("Miyagi", ("miyagi_hajime_andy_panda", "miyagi_black")),
+    ("Andy Panda", ("miyagi_hajime_andy_panda",)),
+    ("Xcho", ("xcho_officiall", "miyagi_xcho_mx")),
+    ("Jah Khalib", ("jahkhalibtme",)),
+    ("Қаракесек", ("qarakesek_muzik", "KarakesekRap")),
+    ("Төреғали", ("toregali_toreali_ttt",)),
+    ("Скриптонит", ("scrip_fans", "realscrippnews", "skrypit")),
+    ("The Neighbourhood", ("the_nbhd_music", "theneighbourhoodsongss")),
+    ("Arctic Monkeys", ("allsongarcticmonkeys", "arctick_monkeys")),
 )
 CHANNEL_LIMIT = 16
 RESULT_LIMIT = 8
@@ -40,18 +60,26 @@ def public_channel(ch: Any) -> bool:
                 and not (ch.noforwards or ch.scam or ch.fake or ch.restricted))
 
 
+def artist_channels(query: str) -> dict[str, tuple[str, ...]]:
+    normalized = f" {match_text(query)} "
+    return {
+        match_text(artist): handles for artist, handles in ARTIST_CHANNELS
+        if f" {match_text(artist)} " in normalized
+    }
+
+
 def fallback_handles(query: str) -> list[str]:
     # Не обходить весь пул подряд. Каналы обеих групп попадают в начало очереди.
     first, second = KZ_CHANNELS, OTHER_CHANNELS
     if query.isascii():
         first, second = second, first
     # Оставляем опорные каналы, остальные меняем с запросом.
-    pool = [handle for a in range(0, len(first), 2)
-            for handle in (*first[a:a+2], *second[a:a+2])]
+    normalized = match_text(query)
+    pool = [handle for pair in zip_longest(first, second) for handle in pair if handle]
     tail = pool[4:]
-    start = hashlib.sha256(query.casefold().encode()).digest()[0] % len(tail)
-    return pool[:4] + tail[start:] + tail[:start]
-
+    start = int.from_bytes(hashlib.sha256(normalized.encode()).digest()[:2], "big") % len(tail)
+    preferred = [h for handles in artist_channels(query).values() for h in handles]
+    return list(dict.fromkeys(preferred + pool[:4] + tail[start:] + tail[:start]))
 
 
 class Source(BaseModel):
@@ -76,19 +104,22 @@ def candidate(ch: Any, msg: Any, query: str) -> Source | None:
         and msg.audio and not msg.noforwards
         and msg.audio.mime_type == "audio/mpeg" and 0 < msg.audio.size <= 50_000_000
         and 10 <= (msg.file.duration or 0) <= 3600
-        and msg.file.title and msg.file.performer
     ):
         return None
-    name = track_name(AudioUpload("", "", msg.file.duration, msg.file.title, msg.file.performer))
-    row = Source(
+    name = track_name(AudioUpload(
+        "", "", msg.file.duration, msg.file.title, msg.file.performer,
+        getattr(msg.file, "name", None),
+    ))
+    if name.performer == UNKNOWN_PERFORMER or name.title == UNTITLED:
+        return None
+    if query and not related_song(query, name.performer, name.title):
+        return None
+    return Source(
         channel=ch.username, channel_id=-(10**12 + ch.id), post_id=msg.id,
         document_id=msg.audio.id,
         performer=name.performer, title=name.title, duration_sec=msg.file.duration,
         size=msg.audio.size,
     )
-    if not all(word in row.key for word in fold(query).split()):
-        return None
-    return row
 
 
 class TransferError(Exception):
@@ -167,16 +198,25 @@ class LiveSearch:
             raise
         except RPCError:
             LOG.info("Общий поиск недоступен, пробуем публичные каналы")
-        def enough() -> bool:
-            return any(
-                exact_song(query, row.performer, row.title) for row in hits.values()
-            )
+
+        def ranked() -> list[Source]:
+            return sorted(hits.values(), key=lambda r: (
+                not exact_song(query, r.performer, r.title), len(r.key),
+            ))[:RESULT_LIMIT]
+
+        if any(exact_song(query, row.performer, row.title) for row in hits.values()):
+            return ranked()
 
         parts = re.findall(r"[^\W_]+", query)
         term = max(parts, key=len, default=query)
+        # В канале исполнителя ищем по названию песни, а не по имени исполнителя.
+        artists = artist_channels(query)
+        artist_words = {word for artist in artists for word in artist.split()}
+        title_words = [word for word in parts if match_text(word) not in artist_words]
+        title_term = max(title_words, key=len, default=term)
         channels: dict[str, Any] = {}
         for phrase in dict.fromkeys((query, term)):
-            if enough() or len(channels) >= 6 or time.monotonic() >= deadline:
+            if len(channels) >= 6 or time.monotonic() >= deadline:
                 break
             try:
                 result = await self.client(SearchRequest(q=phrase, limit=20))
@@ -191,6 +231,12 @@ class LiveSearch:
             except RPCError:
                 continue
 
+        # Приоритет для каналов исполнителя, не теряя уже полученные объекты Telegram.
+        preferred = {
+            h.lower(): channels.get(h.lower(), h)
+            for handles in artists.values() for h in handles
+        }
+        channels = preferred | channels
         for handle in fallback_handles(query):
             channels.setdefault(handle.lower(), handle)
 
@@ -201,12 +247,15 @@ class LiveSearch:
                     expires, ch = self.peers.get(peer, (0.0, None))
                     if expires < time.monotonic():
                         ch = await self.client.get_entity(peer)
+                        if peer not in self.peers and len(self.peers) >= 80:
+                            self.peers.pop(next(iter(self.peers)))
                         self.peers[peer] = (time.monotonic() + 300, ch)
                 if not public_channel(ch):
                     return []
                 rows = []
                 async for msg in self.client.iter_messages(
-                    ch, limit=45, search=term, filter=InputMessagesFilterMusic(),
+                    ch, limit=45, search=title_term if ch.username.lower() in preferred else term,
+                    filter=InputMessagesFilterMusic(),
                 ):
                     if item := candidate(ch, msg, query):
                         rows.append(item)
@@ -218,8 +267,9 @@ class LiveSearch:
 
         peers_to_scan = list(channels.values())[:CHANNEL_LIMIT]
         # Две операции за раз, по истечении бюджета возвращаем уже найденное.
+        found = False
         for i in range(0, len(peers_to_scan), 2):
-            if enough() or time.monotonic() >= deadline:
+            if found or time.monotonic() >= deadline:
                 break
             try:
                 async with asyncio.timeout_at(deadline):
@@ -236,15 +286,12 @@ class LiveSearch:
                 else:
                     for row in batch:
                         hits.setdefault(row.key, row)
+                        found = found or exact_song(query, row.performer, row.title)
             if time.monotonic() < self.retry_at:
                 if not hits:
                     raise RuntimeError("Telegram cooldown")
                 break
-        ranked = sorted(hits.values(), key=lambda r: (
-            not exact_song(query, r.performer, r.title), len(r.key),
-        ))
-        return ranked[:RESULT_LIMIT]
-
+        return ranked()
 
     async def archive_channel(self, archive: int) -> Any:
         from telethon.errors import ChannelInvalidError, ChannelPrivateError

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 _CYRILLIC = {
     "а": "a", "ә": "a", "б": "b", "в": "v", "г": "g", "ғ": "g", "д": "d", "е": "e",
@@ -51,7 +52,77 @@ def words(key: str, min_len: int = 2) -> list[str]:
     return [word for word in key.split() if len(word) >= min_len]
 
 
+# Только сравнение при поиске. Ключи БД и дедупликации не меняем.
+_CREDIT = re.compile(r"(?i)\b(?:feat(?:uring)?|ft)\.?\s+")
+_LABEL = re.compile(
+    r"(?i)\s*[\[(](?:official (?:audio|(?:music )?video)|lyrics?(?: video)?|"
+    r"\d{3}\s*kbps|(?:www\.)?[\w.-]+\.(?:kz|net|ru|com|uz))[\])]\s*$"
+)
+_ALIASES = {
+    fold(alias): fold(name)
+    for alias, name in (
+        ("Нұржан Керменбаев", "Nurzhan Kermenbayev"),
+        ("Қамшат Жолдыбаева", "Kamshat Zholdybayeva"),
+        ("Энди Панда", "Andy Panda"),
+        ("Скриптонит", "Skryptonite"),
+        ("Scriptonite", "Skryptonite"),
+        ("The NBHD", "The Neighbourhood"),
+    )
+    if fold(alias) != fold(name)
+}
+_ALIAS_PATTERN = re.compile(r"\b(?:" + "|".join(map(re.escape, _ALIASES)) + r")\b")
+
+
+@lru_cache(maxsize=1024)
+def match_text(text: str) -> str:
+    value = _CREDIT.sub(" ", _LABEL.sub("", text.strip()))
+    return _ALIAS_PATTERN.sub(lambda m: _ALIASES[m[0]], fold(value))
+
+
+@lru_cache(maxsize=1024)
+def song_parts(performer: str, title: str) -> tuple[str, str]:
+    artist = match_text(re.sub(r"(?i)\s+[xх×]\s+", " ", performer))
+    song = match_text(title)
+    parts = re.split(r"\s+[-–—]\s+", title, maxsplit=1)
+    if len(parts) == 2 and match_text(parts[0]) == artist:
+        song = match_text(parts[1])
+    feature = re.search(r"(?i)\s+[\[(](?:feat(?:uring)?|ft)\.?\s+([^()\[\]]+)[\])]$", title)
+    if feature and song.endswith(" " + match_text(feature[1])):
+        artist += " " + match_text(feature[1])
+        song = song.removesuffix(" " + match_text(feature[1]))
+    return artist, song
+
+
 def exact_song(query: str, performer: str, title: str) -> bool:
-    """Сходство по части строки не должно отменять поиск песни в Telegram."""
-    q, artist, song = fold(query), fold(performer), fold(title)
-    return bool(q) and q in (artist, song, f"{artist} {song}", f"{song} {artist}")
+    """Знаки и пробелы могут отличаться, но версии и состав должны совпасть."""
+    q = match_text(query).replace(" ", "")
+    artist, song = (v.replace(" ", "") for v in song_parts(performer, title))
+    if not q:
+        return False
+    # Сохраняем совпадение в исходном порядке, например Artist — Song (feat. Guest).
+    original_artist = match_text(performer).replace(" ", "")
+    original_song = match_text(title).replace(" ", "")
+    if q in (
+        artist, song, artist + song, song + artist,
+        original_artist, original_song,
+        original_artist + original_song, original_song + original_artist,
+    ):
+        return True
+    # В запросе x может быть частью названия. Убираем только при совпадении артиста.
+    if re.search(r"(?i)\s+[xх×]\s+", query):
+        joined = match_text(re.sub(r"(?i)\s+[xх×]\s+", " ", query)).replace(" ", "")
+        return joined in (artist, artist + song, song + artist)
+    return False
+
+
+def related_song(query: str, performer: str, title: str) -> bool:
+    """Разрешаем перестановку слов и разные пробелы для выдачи похожих треков."""
+    if exact_song(query, performer, title):
+        return True
+    key = " ".join(song_parts(performer, title))
+    terms = match_text(query).split()
+    tokens = key.split()
+    compact = key.replace(" ", "")
+    return bool(terms) and all(
+        word in compact if len(word) > 1 else word in tokens for word in terms
+    )
