@@ -1,40 +1,57 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LockKeyhole, Play } from "../ui-kit/adapters/icons";
 import "./wave.css";
 
-// Four keyframes for each silk ribbon. Its two contours share fixed endpoints,
-// while the peak and trough move out of phase. No frame loop or React redraws.
-const shapes = [
-  [27, 118, 46, 20], [68, 93, 39, 10], [42, 67, 55, 7], [12, 95, 59, 39],
-];
-function ribbon([left, trough, mid, peak]: number[], offset: number) {
-  return `M0 50 C60 ${left} 85 ${trough} 150 ${mid} S242 ${peak} 300 49
-    C242 ${peak + offset} 215 ${2 * mid - trough + offset} 150 ${mid + 3}
-    C85 ${trough - offset} 60 ${left - offset} 0 50 Z`;
+// Draw one periodic ribbon once. The following tiles are exact copies, so the
+// compositor can scroll the whole surface without repainting or a visible seam.
+function drawSilk(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return false;
+  const width = canvas.width / 3;
+  const height = canvas.height;
+  ctx.clearRect(0, 0, canvas.width, height);
+  const gradient = ctx.createLinearGradient(0, 0, width, 0);
+  gradient.addColorStop(0, "#9752ff");
+  gradient.addColorStop(.23, "#753afb");
+  gradient.addColorStop(.48, "#d352f5");
+  gradient.addColorStop(.75, "#ff579e");
+  gradient.addColorStop(1, "#9752ff");
+  ctx.strokeStyle = gradient;
+  ctx.globalCompositeOperation = "lighter";
+  const tau = Math.PI * 2;
+  for (let i = 0; i < 360; i++) {
+    const t = i / 359;
+    const twist = (t - .5) * 1.12;
+    const fine = Math.sin(i * 31.37);
+    const amplitude = .213 + .061 * Math.cos(t * tau) + fine * .014;
+    ctx.globalAlpha = .108 + .105 * Math.cos(t * tau * 3) ** 8;
+    ctx.lineWidth = i % 9 === 0 ? 2.6 : 1.5;
+    ctx.beginPath();
+    for (let x = -4; x <= width + 4; x += 4) {
+      const angle = tau * x / width;
+      const y = .5 + amplitude * Math.sin(angle + twist)
+        + .036 * Math.sin(2 * angle - twist * 1.5) + .025 * Math.cos(tau * t + angle);
+      ctx.lineTo(x, y * height);
+    }
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(width, 0, width, height);
+  for (const offset of [width, width * 2]) {
+    ctx.drawImage(canvas, 0, 0, width, height, offset, 0, width, height);
+  }
+  return true;
 }
 
-function Silk() {
-  return (
-    <svg viewBox="0 0 300 100" fill="none" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="qm-light">
-          <stop stopColor="#9271ff" stopOpacity=".1" />
-          <stop offset=".42" stopColor="#d3b2ff" stopOpacity=".85" />
-          <stop offset=".7" stopColor="#ffb3e8" />
-          <stop offset="1" stopColor="#fe78cc" stopOpacity=".1" />
-        </linearGradient>
-      </defs>
-      {[0, 1, 2].map(i => {
-        const paths = shapes.map((_, j) => ribbon(shapes[(j + i) % shapes.length], 13 + i * 6));
-        return (
-          <path key={i} d={paths[0]} fill="url(#qm-light)" stroke="url(#qm-light)" strokeWidth=".35" opacity=".35">
-            <animate attributeName="d" values={[...paths, paths[0]].join(";")} dur={11 + i * 3 + "s"}
-              repeatCount="indefinite" calcMode="spline" keySplines={Array(4).fill(".42 0 .58 1").join(";")} />
-          </path>
-        );
-      })}
-    </svg>
-  );
+function Silk({ running }: { running: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const el = canvas.current;
+    if (el && drawSilk(el)) el.hidden = false;
+  }, []);
+  return <canvas ref={canvas} aria-hidden="true" width={2160} height={352} hidden
+    style={{ animationPlayState: running ? "running" : "paused" }} />;
 }
 
 export function WaveMotion({ paused, locked, onOpen }: {
@@ -63,7 +80,7 @@ export function WaveMotion({ paused, locked, onOpen }: {
   }, [paused]);
   return (
     <button ref={ref} className="qm-hero" onClick={onOpen}>
-      <span className="qm-silk">{moving && !paused && <Silk />}</span>
+      <span className="qm-silk"><Silk running={moving && !paused} /></span>
       <span className="block text-[28px] font-extrabold leading-tight tracking-tight">Менің толқыным</span>
       <span className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-full bg-white px-6 text-sm font-bold text-black">
         {locked ? <><LockKeyhole size={15} /> Жазылу</> : <><Play size={16} fill="currentColor" /> Бастау</>}
