@@ -81,8 +81,8 @@ function useTrackSearch(query: string) {
 function Section({ Icon, title, children }: { Icon: LucideIcon; title: string; children: ReactNode }) {
   return (
     <section className="mt-6">
-      <h2 className="mb-2 flex items-center gap-2 px-4 text-[17px] font-extrabold tracking-tight text-text">
-        <Icon size={18} className="text-music" />
+      <h2 className="mb-2 flex items-center gap-2 px-4 text-lg font-bold tracking-tight text-text">
+        <Icon size={18} className="shrink-0 text-music" />
         {title}
       </h2>
       <div className="px-2">{children}</div>
@@ -96,7 +96,7 @@ function Rail({ children }: { children: ReactNode }) {
 
 function Tile({ seed, Icon, title, caption, onClick }: { seed: string; Icon?: LucideIcon; title: string; caption: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="w-36 shrink-0 snap-start text-left active:scale-[0.98]">
+    <button onClick={onClick} className="w-36 shrink-0 snap-start text-left motion-safe:transition-transform motion-safe:active:scale-[0.98]">
       <div className="aspect-square overflow-hidden rounded-3xl shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
         <PlaylistCover seed={seed} Icon={Icon} />
       </div>

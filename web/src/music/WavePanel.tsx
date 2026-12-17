@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Heart, LockKeyhole, Radio, Send, SkipForward, SlidersHorizontal } from "../ui-kit/adapters/icons";
+import { ChevronDown, Heart, LockKeyhole, MoreHorizontal, Radio, Send, SkipForward, SlidersHorizontal } from "../ui-kit/adapters/icons";
 import { ApiError } from "../lib/api";
 import { type Wave, type WaveAction, type Station, type Track, musicApi, waveRequest } from "./api";
 import { useLibrary } from "./useLibrary";
@@ -20,14 +20,13 @@ const chip = "inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-2 
 export function LockedWave({ onOpen }: { onOpen: () => void }) {
   return (
     <section className="mx-4 mt-2">
-      <button onClick={onOpen} className="qm-card relative isolate w-full overflow-hidden rounded-3xl bg-linear-to-br from-violet-800 to-fuchsia-800 p-4 text-left text-white">
-        <Ribbon />
+      <button onClick={onOpen} className="qm-card w-full text-left">
         <span aria-hidden="true" className="qm-record qm-preview-disc" />
         <span className="flex items-center gap-2 text-lg font-extrabold">
-          <Equalizer /> Менің толқыным <LockKeyhole className="ml-auto" size={18} />
+          Менің толқыным <LockKeyhole className="text-white/70" size={15} />
         </span>
-        <span className="mt-2 block text-sm">Талғамыңызға сай әндер</span>
-        <span className="mt-3 inline-block rounded-full bg-white px-4 py-2 text-sm font-semibold text-purple-950">
+        <span className="mt-1 block text-[13px] text-white/75">Талғамыңызға сай әндер</span>
+        <span className="mt-4 inline-block rounded-full bg-white px-4 py-2.5 text-[13px] font-semibold text-violet-950">
           QazaqCinema-ға жазылу
         </span>
       </button>
@@ -72,7 +71,7 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onDen
       setStats(action === "stats");
       if (action === "save") onToast("Толқын сақталды");
       if (action === "reset") onToast("Ұсыныстар жаңартылды");
-      if (action === "configure" || action === "restore" || action === "daily") setSettings(false);
+      if (action === "restore" || action === "daily") setSettings(false);
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) onDenied();
       else {
@@ -111,33 +110,38 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onDen
 
   return (
     <section aria-label="Менің толқыным" className="mx-4 mt-2">
-      <div className="qm-card relative isolate overflow-hidden rounded-[26px] border border-white/10 bg-[linear-gradient(125deg,#391676,#832c9e_62%,#c94789)] p-4 text-white">
+      <div className="qm-card qm-personal">
         <Ribbon />
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2"><Equalizer /><h1 className="text-xl font-extrabold tracking-tight">Менің толқыным</h1></div>
-          <button aria-expanded={settings} aria-label="Толқын баптаулары" onClick={() => { setSettings(!settings); setConfirm(false); }} className="rounded-full bg-black/25 p-2.5"><SlidersHorizontal size={18} /></button>
+          <div className="flex items-center gap-2"><Equalizer /><h1 className="text-lg font-bold tracking-tight">Менің толқыным</h1></div>
+          <button aria-expanded={settings} aria-label="Толқын баптаулары" onClick={() => { setSettings(!settings); setOptions(false); setConfirm(false); }} className="-mr-2 rounded-full p-2.5 text-white/80 aria-expanded:bg-white/15"><SlidersHorizontal size={18} /></button>
         </div>
-        <p className="mb-4 text-xs text-white/85">{station.daily ? "Күн миксі" : modes[station.mode]} · {genres[station.genre] ?? bonus[station.genre] ?? (station.seeds.length ? "Ұқсас әндер" : "Сіздің талғамыңызға сай")}</p>
+        {(station.daily || station.mode !== "mix" || station.genre || station.seeds.length > 0) && (
+          <p className="mb-1 text-xs text-white/75">
+            {station.daily ? "Күн миксі" : [modes[station.mode], genres[station.genre] ?? bonus[station.genre]
+              ?? (station.seeds.length ? "Ұқсас әндер" : "")].filter(Boolean).join(" · ")}
+          </p>
+        )}
         {top ? <>
-          <div className="flex items-center gap-3 rounded-2xl bg-black/25 p-2.5">
+          <div className="mt-3 flex items-center gap-3">
             <div className="qm-record" aria-hidden="true">
               <Cover title={top.title} performer={top.performer} className="relative h-8 w-8" rounded="rounded-full" textSize="text-xs" />
             </div>
             <button className="min-w-0 flex-1 text-left" onClick={() => onMore(top)}>
-              <span className="block truncate font-bold">{top.title}</span>
+              <span className="block truncate text-[19px] font-bold leading-tight tracking-tight">{top.title}</span>
               <span className="block truncate text-sm text-white/75">{top.performer}</span>
             </button>
-            <button className="p-2" aria-label="Менің музыкама сақтау" aria-pressed={library.has(top.id)} onClick={() => void favorite(top)}>
+            <button className="-mr-2 p-2.5 aria-pressed:text-pink-300" aria-label="Менің музыкама сақтау" aria-pressed={library.has(top.id)} onClick={() => void favorite(top)}>
               <Heart size={21} fill={library.has(top.id) ? "currentColor" : "none"} />
             </button>
           </div>
-          <p className="mt-2 truncate text-xs text-white/85">{wave?.reasons[0]}</p>
-          <div className="mt-4 flex gap-2">
+          <div className="mt-5 flex gap-2">
             <button className="flex flex-1 items-center justify-center gap-2 rounded-full bg-white px-2 py-3 text-sm font-bold text-purple-950 disabled:opacity-60" disabled={busy || loading} onClick={() => play(top)}><Send size={16} /> Чатқа жіберу</button>
             <button className={chip} disabled={loading} onClick={() => feedback("next")}>Келесі <SkipForward size={16} /></button>
           </div>
-          <button aria-expanded={options} onClick={() => setOptions(!options)} className="mt-3 flex items-center gap-1 text-xs font-semibold">Ұсынысты бағалау <ChevronDown size={15} /></button>
-          {options && <div className="mt-2 flex flex-wrap gap-2">
+          <button aria-expanded={options} onClick={() => { setOptions(!options); setSettings(false); }} className="mx-auto -mb-3 mt-1 flex min-h-10 items-center gap-1 text-xs font-medium text-white/75">Ұсынысты бағалау <ChevronDown size={14} className={options ? "rotate-180" : ""} /></button>
+          {options && <div className="mt-3 flex flex-wrap gap-2">
+            <p className="w-full text-xs text-white/80">{wave?.reasons[0]}</p>
             {([["more", "Ұқсас әндер көбірек"], ["less", "Мұндай әндер азырақ"], ["hide", "Әнді жасыр"], ["block", "Орындаушыны жасыр"]] as const).map(([key, text]) =>
               <button key={key} className={chip} disabled={loading} onClick={() => feedback(key)}>{text}</button>)}
           </div>}
@@ -145,21 +149,33 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onDen
           {!loading && <button className={chip} onClick={() => configure(base)}>Аралас толқын</button>}</div>}
         {failed && <button className={chip} onClick={() => void run("open")}>Қайталау</button>}
         {settings && <fieldset disabled={loading} className="mt-4 space-y-3 border-t border-white/20 pt-4">
-          <div className="flex flex-wrap gap-2">{(Object.keys(modes) as Station["mode"][]).map(mode =>
-            <button key={mode} aria-pressed={station.mode === mode} className={chip} onClick={() => configure({ mode })}>{modes[mode]}</button>)}</div>
-          <div className="flex flex-wrap gap-2">{Object.entries({ "": "Барлығы", ...genres }).map(([genre, label]) =>
-            <button className={chip} key={genre} aria-pressed={genre === station.genre} onClick={() => configure({ genre, seeds: [] })}>{label}</button>)}</div>
-          <p className="text-xs font-bold text-white/90">QazaqCinema жазылымымен</p>
-          <div className="flex flex-wrap gap-2">{Object.entries(bonus).map(([genre, label]) =>
-            <button key={genre} className={chip} aria-pressed={genre === station.genre} onClick={() => configure({ genre })}>{label}</button>)}</div>
-          <div className="flex flex-wrap gap-2">
-            <button className={chip} onClick={() => void run("daily")}>Күн миксі</button>
-            <button className={chip} onClick={() => void run("save")}>Толқынды сақтау</button>
-            <button className={chip} onClick={() => void run("stats")}>Статистика</button>
+          <div className="qm-segments" role="group" aria-label="Толқын режимі">
+            {(Object.keys(modes) as Station["mode"][]).map(mode =>
+              <button key={mode} aria-pressed={station.mode === mode} onClick={() => configure({ mode })}>{modes[mode]}</button>)}
           </div>
-          <p className="text-xs">Аралас толқындағы жаңа әндер үлесі</p>
-          <div className="flex flex-wrap gap-2">{[20, 40, 60, 80].map(discovery =>
-            <button className={chip} key={discovery} aria-pressed={station.discovery === discovery && station.mode === "mix"} onClick={() => configure({ discovery, mode: "mix" })}>{discovery}%</button>)}</div>
+          <label className="flex items-center justify-between gap-2 text-[13px] text-white/85">
+            Бағыт
+            <select className="min-w-0 rounded-xl bg-black/20 px-3 py-2.5 font-semibold text-white scheme-dark"
+              value={station.genre} onChange={e => configure({ genre: e.target.value, seeds: e.target.value in bonus ? station.seeds : [] })}>
+              <option value="">Барлығы</option>
+              <optgroup label="Жанр">{Object.entries(genres).map(([key, label]) =>
+                <option key={key} value={key}>{label}</option>)}</optgroup>
+              <optgroup label="Тіл мен көңіл күй">{Object.entries(bonus).map(([key, label]) =>
+                <option key={key} value={key}>{label}</option>)}</optgroup>
+            </select>
+          </label>
+          {station.mode === "mix" && <>
+            <p className="text-[13px] text-white/85">Жаңа әндер үлесі</p>
+            <div className="qm-segments" role="group" aria-label="Жаңа әндер үлесі">
+              {[20, 40, 60, 80].map(discovery =>
+                <button key={discovery} aria-pressed={station.discovery === discovery} onClick={() => configure({ discovery })}>{discovery}%</button>)}
+            </div>
+          </>}
+          <div className="divide-y divide-white/10 text-sm font-medium">
+            <button className="block w-full py-3 text-left" onClick={() => void run("daily")}>Күн миксі</button>
+            <button className="block w-full py-3 text-left" onClick={() => void run("save")}>Толқынды сақтау</button>
+            <button className="block w-full py-3 text-left" onClick={() => void run("stats")}>Статистика</button>
+          </div>
           {stats && <div className="rounded-xl bg-black/25 p-3 text-sm">Соңғы 30 күнде чатқа жіберілген әндер
             {!wave?.stats.length && <p>Әзірге дерек жоқ</p>}
             {wave?.stats.map(([name, count]) => <p key={name}>{name} · {count}</p>)}</div>}
@@ -174,16 +190,18 @@ export default function WavePanel({ seed, onStarted, busy, onSend, onMore, onDen
         </fieldset>}
       </div>
       {wave && wave.tracks.length > 1 && <div className="mt-5">
-        <h2 className="mb-3 text-[17px] font-bold tracking-tight">Сізге ұнауы мүмкін</h2>
+        <h2 className="mb-3 text-lg font-bold tracking-tight">Сізге ұнауы мүмкін</h2>
         {wave.tracks.slice(1, expanded ? 20 : 4).map((t, i) => <div key={t.id} className="mb-3 flex items-center gap-3">
           <button disabled={busy || loading} className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => play(t)}>
             <Cover title={t.title} performer={t.performer} className="h-11 w-11" />
-            <span className="min-w-0"><span className="block truncate text-sm font-semibold">{t.title} · {t.performer}</span>
-              <span className="block truncate text-xs text-muted">{wave.reasons[i+1]}</span></span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold">{t.title}</span>
+              <span className="block truncate text-[13px] text-muted">{t.performer}</span>
+              {(expanded || wave.tracks.length <= 4) && <span className="block text-xs text-muted">{wave.reasons[i+1]}</span>}
+            </span>
           </button>
-          <button aria-label="Ән мәзірі" className="p-2" onClick={() => onMore(t)}>•••</button>
+          <button aria-label="Ән мәзірі" className="-mr-2 p-2.5 text-muted" onClick={() => onMore(t)}><MoreHorizontal size={20} /></button>
         </div>)}
-        {wave.tracks.length > 4 && <button className="text-sm font-semibold text-music" onClick={() => { if (!expanded) void run("radio"); setExpanded(!expanded); }}>{expanded ? "Жинау" : "Барлығын көру"}</button>}
+        {wave.tracks.length > 4 && <button aria-expanded={expanded} className="py-1 text-sm font-semibold text-music" onClick={() => { if (!expanded) void run("radio"); setExpanded(!expanded); }}>{expanded ? "Жинау" : "Барлығын көру"}</button>}
       </div>}
     </section>
   );

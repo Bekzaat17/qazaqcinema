@@ -1,13 +1,50 @@
+.qm-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid #ffffff16;
+  border-radius: 24px;
+  padding: 16px;
+  color: white;
+  background:
+    radial-gradient(ellipse at 95% 0, #94488180, transparent 70%),
+    linear-gradient(120deg, #35235f, #50296a 70%, #462257);
+}
+.qm-personal { padding-top: 10px; }
+.qm-segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 3px;
+  border-radius: 14px;
+  background: #160c333d;
+}
+.qm-segments button {
+  min-height: 36px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.qm-segments button[aria-pressed="true"] {
+  background: #ffffffeb;
+  color: #32194d;
+}
+.qm-motion button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.qm-motion button:enabled:active { opacity: .85; }
 .qm-bars {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 2px;
-  height: 23px;
+  height: 20px;
+  color: #e6caff;
 }
 .qm-bars i {
-  width: 3px;
-  height: 20px;
+  width: 2px;
+  height: 17px;
   border-radius: 2px;
   transform: scaleY(.45);
   background: currentColor;
@@ -20,9 +57,9 @@
   pointer-events: none;
   z-index: -1;
   width: min(86%, 320px);
-  top: 0;
-  right: -12%;
-  opacity: .23;
+  top: -16px;
+  right: -16%;
+  opacity: .115;
 }
 .qm-record {
   position: relative;
@@ -48,11 +85,12 @@
 .qm-preview-disc {
   position: absolute;
   z-index: -1;
-  right: -46px;
-  bottom: -42px;
-  width: 134px;
-  height: 134px;
-  opacity: .64;
+  right: -38px;
+  bottom: -28px;
+  width: min(44%, 150px);
+  height: auto;
+  aspect-ratio: 1;
+  opacity: .82;
 }
 .qm-preview-disc::after {
   content: "";
@@ -63,23 +101,25 @@
 }
 
 @keyframes qm-beat {
-  from { transform: scaleY(.26); }
+  from { transform: scaleY(.38); }
   to { transform: scaleY(1); }
 }
 @keyframes qm-spin { to { transform: rotate(1turn); } }
 @keyframes qm-drift {
-  from { transform: translate(-3%, -5%) rotate(-5deg); }
-  to { transform: translate(6%, 8%) rotate(6deg); }
+  from { transform: translate(-2%, -3%) rotate(-3deg); }
+  to { transform: translate(4%, 5%) rotate(3deg); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .qm-motion button { transition: transform 160ms ease-out, opacity 160ms ease-out; }
+  .qm-motion button:enabled:active { transform: scale(.975); transition-duration: 80ms; }
   .qm-bars i { animation: qm-beat .64s ease-in-out infinite alternate; }
   .qm-bars i:nth-child(2) { animation-duration: .43s; animation-delay: -.31s; }
   .qm-bars i:nth-child(3) { animation-duration: .57s; animation-delay: -.55s; }
   .qm-bars i:nth-child(4) { animation-duration: .49s; animation-delay: -.12s; }
   .qm-bars i:nth-child(5) { animation-duration: .71s; animation-delay: -.88s; }
-  .qm-ribbon { animation: qm-drift 5s ease-in-out infinite alternate; }
-  .qm-record::before { animation: qm-spin 9s linear infinite; }
+  .qm-ribbon { animation: qm-drift 11s ease-in-out infinite alternate; }
+  .qm-record::before { animation: qm-spin 18s linear infinite; }
   .qm-motion:not([data-moving]) :is(.qm-bars i, .qm-ribbon),
   .qm-motion:not([data-moving]) .qm-record::before { animation-play-state: paused; }
 }
