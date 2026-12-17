@@ -106,7 +106,7 @@ class TrackRepository(Protocol):
         """
         ...
 
-    async def performers(self, limit: int, offset: int = 0) -> list[tuple[str, int]]:
+    async def performers(self, limit: int | None, offset: int = 0) -> list[tuple[str, int]]:
         """Исполнители каталога и число их треков — для SEO-страниц и sitemap."""
         ...
 

@@ -149,3 +149,58 @@ def test_footer_groups_links_by_section_and_puts_current_section_first() -> None
     footer = cinema[cinema.index('<footer class="site">'):]
     assert footer.index("/catalog/new") < footer.index("/music/songs")
     assert "© QazaqCinema" in footer
+
+
+async def test_artist_aliases_merge_before_pagination_and_sitemap() -> None:
+    from unittest.mock import AsyncMock
+    from xml.etree import ElementTree
+
+    from app.api.routers.public_seo import _music_entries
+    from app.application.services.music_catalog_service import MusicCatalogService
+
+    repo = AsyncMock()
+    repo.performers.return_value = [
+        ("MOT", 1), ("Sadraddin", 2), ("Мот", 2), ("!!!", 1),
+    ]
+    music = MusicCatalogService(repo, *(AsyncMock() for _ in range(6)))
+    assert await music.performers(1) == [("Мот", 3)]
+    second = await music.performers_page(2, 1)
+    assert second.total == 2
+    assert second.items == [("Sadraddin", 2)]
+
+    repo.list_all.return_value = [
+        _track(1, "One", "Мот"), _track(2, "Two", "MOT"), _track(3, "Three", "!!!"),
+    ]
+    playlists = AsyncMock()
+    playlists.list_public.return_value = []
+    entries = await _music_entries("https://example.org", music, playlists)
+    urls = [ElementTree.fromstring(entry).findtext("loc") for entry in entries]
+    assert len(urls) == len(set(urls))
+    assert urls.count("https://example.org/music/artist/mot") == 1
+    assert "https://example.org/music/artist/" not in urls
+    assert any(url and "/music/2-" in url for url in urls)
+
+
+async def test_music_index_has_public_discovery_links_and_answers() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.api.routers.music_seo import music_index
+    from app.config.settings import AppConfig
+    from fastapi import Request
+
+    music = AsyncMock()
+    music.home.return_value = SimpleNamespace(popular=[], recent=[])
+    music.performers.return_value = []
+    music.mixes.return_value = []
+    playlists = AsyncMock()
+    playlists.list_public.return_value = []
+    response = await music_index(
+        Request({"type": "http", "method": "GET", "path": "/music"}),
+        music, playlists, AppConfig(public_origin="https://example.org"),
+    )
+    html = bytes(response.body).decode()
+    assert 'rel="canonical" href="https://example.org/music"' in html
+    assert "noindex" not in html
+    assert "QazaqMusic қалай жұмыс істейді?" in html
+    assert 'href="/music/artists"' in html and 'href="/music/mixes"' in html

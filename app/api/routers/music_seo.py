@@ -40,6 +40,7 @@ from app.domain.music.seo import (
     artist_path,
     artist_slug,
     artist_title_tag,
+    canonical_artists,
     clock,
     cover_gradient,
     initials,
@@ -291,7 +292,10 @@ async def music_index(
     jsonld = {
         "@context": "https://schema.org",
         "@type": "CollectionPage",
-        "name": heading,
+        "name": "QazaqMusic",
+        "headline": heading,
+        "isPartOf": {"@id": f"{site}/#site"},
+        "inLanguage": ["kk", "ru"],
         "url": f"{site}{MUSIC_PATH}",
         "description": description,
         "hasPart": [_recording(site, t) for t in home.popular[:_INDEX_SHELF] if t.id is not None],
@@ -307,6 +311,7 @@ async def music_index(
         jsonld=jsonld,
         nav="home",
     )
+    meta["music_home"] = True
     return _list_page(request, config, meta, blocks)
 
 
@@ -516,7 +521,8 @@ async def mix_page(
             "numTracks": len(tracks), "track": [_recording(site, t) for t in tracks],
         }),
     }
-    links = [(name, artist_path(name)) for name in dict.fromkeys(t.performer for t in tracks)]
+    artists = canonical_artists((t.performer, 1) for t in tracks)
+    links = [(name, artist_path(name)) for name, _ in artists]
     blocks = [_Block("Әндер", _views(tracks), []), _Block("Орындаушылар", [], links)]
     return _TEMPLATES.TemplateResponse(
         request, "music_list.html",

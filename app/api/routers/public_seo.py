@@ -65,6 +65,7 @@ from app.domain.music.seo import (
     SONGS_PAGE_SIZE,
     SONGS_PATH,
     artist_path,
+    canonical_artists,
     mix_path,
     playlist_path,
     track_path,
@@ -546,7 +547,6 @@ async def sitemap(
                 changefreq="weekly",
                 lastmod=lastmod,
                 image=f"{site}{movie.poster_url}",
-                image_title=meta.heading,
             )
         )
 
@@ -644,6 +644,15 @@ async def llms_txt(
                 ],
             ),
             LlmsSection(
+                "QazaqMusic",
+                [
+                    LlmsLink("Қазақша әндер", f"{site}{MUSIC_PATH}", "бесплатно в Telegram"),
+                    LlmsLink("Все песни", f"{site}{SONGS_PATH}"),
+                    LlmsLink("Исполнители", f"{site}{ARTISTS_PATH}"),
+                    LlmsLink("Жанры и подборки", f"{site}{MIXES_PATH}"),
+                ],
+            ),
+            LlmsSection(
                 OPTIONAL_SECTION,
                 [
                     LlmsLink("Карта сайта", f"{site}/sitemap.xml", "все URL каталога"),
@@ -686,7 +695,8 @@ async def _music_entries(
             entries.append(
                 _url_entry(f"{site}{mix_path(mix.key)}", priority="0.8", changefreq="daily")
             )
-    performers = await music.performers(_SITEMAP_ARTISTS)
+    # Треки уже загружены. Список и число страниц берём из того же снимка каталога.
+    performers = canonical_artists((t.performer, 1) for t in tracks if t.id is not None)
     entries.append(
         _url_entry(f"{site}{ARTISTS_PATH}", priority="0.7", changefreq="weekly", lastmod=lastmod)
     )
@@ -699,7 +709,7 @@ async def _music_entries(
         entries += _pagination_entries(
             f"{site}{PLAYLISTS_PATH}", len(public), None, PLAYLISTS_PAGE_SIZE
         )
-    for name, _count in performers:
+    for name, _count in performers[:_SITEMAP_ARTISTS]:
         entries.append(
             _url_entry(f"{site}{artist_path(name)}", priority="0.8", changefreq="weekly")
         )
@@ -748,7 +758,6 @@ def _url_entry(
     changefreq: str,
     lastmod: str | None = None,
     image: str | None = None,
-    image_title: str | None = None,
 ) -> str:
     parts = [f"  <loc>{xml_escape(loc)}</loc>"]
     if lastmod:
@@ -757,8 +766,6 @@ def _url_entry(
     parts.append(f"  <priority>{priority}</priority>")
     if image:
         img = [f"    <image:loc>{xml_escape(image)}</image:loc>"]
-        if image_title:
-            img.append(f"    <image:title>{xml_escape(image_title)}</image:title>")
         parts.append("  <image:image>\n" + "\n".join(img) + "\n  </image:image>")
     return "  <url>\n" + "\n".join(parts) + "\n  </url>"
 

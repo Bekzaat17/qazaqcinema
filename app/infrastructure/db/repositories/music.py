@@ -301,7 +301,7 @@ class PgTrackRepository:
         )
         return [_track_to_domain(m) for m in await self._session.scalars(stmt)]
 
-    async def performers(self, limit: int, offset: int = 0) -> list[tuple[str, int]]:
+    async def performers(self, limit: int | None, offset: int = 0) -> list[tuple[str, int]]:
         count = func.count().label("tracks")
         rows = await self._session.execute(
             select(TrackModel.performer, count)

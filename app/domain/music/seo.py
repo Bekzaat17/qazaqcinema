@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+from functools import lru_cache
 
 from app.domain.music.search import fold
 from app.domain.seo.slug import slugify
@@ -46,9 +48,27 @@ def track_id_from_slug(slug: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
+@lru_cache(maxsize=4096)
 def artist_key(performer: str) -> str:
     """Ключ исполнителя — тот же `fold`, что и в поиске: «Қайрат» = «Кайрат»."""
     return fold(performer)
+
+
+def canonical_artists(rows: Iterable[tuple[str, int]]) -> list[tuple[str, int]]:
+    """Один адрес на исполнителя. Имя берём из самого частого варианта написания."""
+    totals: dict[str, int] = {}
+    preferred: dict[str, tuple[int, str]] = {}
+    for name, count in rows:
+        key = artist_key(name)
+        if not key:
+            continue
+        totals[key] = totals.get(key, 0) + count
+        if key not in preferred or (-count, name) < preferred[key]:
+            preferred[key] = (-count, name)
+    return sorted(
+        ((preferred[key][1], total) for key, total in totals.items()),
+        key=lambda row: (-row[1], row[0]),
+    )
 
 
 def artist_slug(performer: str) -> str:

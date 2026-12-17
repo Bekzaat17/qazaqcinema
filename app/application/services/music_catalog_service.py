@@ -28,6 +28,7 @@ from app.domain.analytics.events import EventKind
 from app.domain.music.collections import COLLECTIONS, MIXES, Collection, CollectionKind
 from app.domain.music.playlist import Playlist
 from app.domain.music.search import fold
+from app.domain.music.seo import canonical_artists
 from app.domain.music.track import (
     AudioUpload,
     Track,
@@ -259,7 +260,7 @@ class MusicCatalogService:
         return ArtistPage(tracks[0].performer, tracks)
 
     async def performers(self, limit: int) -> list[tuple[str, int]]:
-        return await self._tracks.performers(limit)
+        return canonical_artists(await self._tracks.performers(None))[:limit]
 
     async def songs_page(self, page: int, size: int) -> PageSlice[Track]:
         """Страница SEO-каталога песен. Порядок — свежие выше и по id: он не «плывёт»,
@@ -268,8 +269,10 @@ class MusicCatalogService:
         return PageSlice(items, await self._tracks.count_visible())
 
     async def performers_page(self, page: int, size: int) -> PageSlice[tuple[str, int]]:
-        items = await self._tracks.performers(size, page_offset(page, size))
-        return PageSlice(items, await self._tracks.count_performers())
+        # Делим после объединения, иначе варианты имени попадут на разные страницы.
+        artists = canonical_artists(await self._tracks.performers(None))
+        offset = page_offset(page, size)
+        return PageSlice(artists[offset : offset + size], len(artists))
 
     async def all_tracks(self) -> list[Track]:
         """Весь видимый каталог — только для sitemap."""

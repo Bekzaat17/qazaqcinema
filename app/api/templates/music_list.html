@@ -43,6 +43,23 @@
         </div>
       </header>
 
+      {% if meta.music_home %}
+      <section class="block faq">
+        <h2 class="blockh">QazaqMusic қалай жұмыс істейді?</h2>
+        <details open>
+          <summary>Қазақша әндерді қайдан тегін тыңдауға болады?</summary>
+          <p>QazaqMusic — QazaqCinema ботындағы тегін музыка бөлімі.
+            <a href="/music/artists">Орындаушыны</a> немесе
+            <a href="/music/songs">әнді</a> таңдап, «Telegram-да тыңдау» батырмасын басыңыз.
+            Бот әнді жеке чатыңызға жібереді.</p>
+        </details>
+        <details lang="ru">
+          <summary>Как найти музыку по жанру?</summary>
+          <p>Откройте <a href="/music/mixes">подборки QazaqMusic</a>, выберите жанр
+            и нажмите на название песни. Музыку можно слушать в Telegram с выключенным экраном.</p>
+        </details>
+      </section>
+      {% endif %}
       {% for block in blocks %}
       <section class="msec">
         <div class="mhead">
