@@ -42,6 +42,7 @@ interface ListScreenProps {
   busy: boolean;
   saving: boolean;
   onBack: () => void;
+  onRadio: (tracks: Track[]) => void;
   onSend: (tracks: Track[]) => void;
   onMore: (track: Track) => void;
   onShare?: () => void;
@@ -99,6 +100,10 @@ export default function ListScreen(props: ListScreenProps) {
                 {total > 0 && ` · ${duration(total)}`}
               </p>
 
+              {!draft && tracks.length > 0 && (
+                <button className="mx-auto mt-3 block rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-music"
+                  onClick={() => props.onRadio(tracks)}>Осы тізімнен толқын бастау</button>
+              )}
               {draft ? (
                 <div className="mt-5 flex items-center justify-center gap-3">
                   <button onClick={() => setDraft(null)} className="rounded-full bg-elevated px-4 py-2.5 text-[14px] font-semibold text-muted">Болдырмау</button>

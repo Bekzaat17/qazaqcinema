@@ -164,7 +164,7 @@ def collection_out(view: CollectionView) -> CollectionOut:
         key=view.collection.key,
         title=view.collection.title,
         subtitle=view.collection.subtitle,
-        track_count=len(view.tracks),
+        track_count=view.total if view.total is not None else len(view.tracks),
         performers=performers,
     )
 

@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.settings import AppConfig
@@ -74,7 +74,38 @@ class PgMusicReports:
                 TrackModel.created_at >= since, TrackModel.uploader_id.not_in(self._admins),
             ).label("uploads"),
         ).where(TrackModel.is_hidden.is_(False), TrackModel.created_at < until))).one()
+        # Срезы по пользователю за 14 дней, без списков треков в сообщении админу.
+        wave_events = [e.value for e in EventKind if e.name.startswith("WAVE_")]
+
+        def seen(kind: EventKind) -> ColumnElement[bool]:
+            return func.bool_or((ts >= since) & (Event.kind == kind.value))
+        waves = select(
+            Event.user_id, func.bool_or(ts >= since).label("today"),
+            seen(EventKind.WAVE_RADIO).label("radio"), seen(EventKind.WAVE_BONUS).label("bonus"),
+            seen(EventKind.WAVE_SAVE).label("saved"),
+            func.count().filter(ts >= since, Event.kind == EventKind.WAVE_REQUEST.value)
+            .label("requests"),
+            func.bool_or((ts >= since - 7 * day) & (ts < week)).label("cohort"),
+            func.bool_or(ts >= week).label("week"), func.bool_or(ts < week).label("prev"),
+        ).where(
+            Event.kind.in_(wave_events), Event.user_id.not_in(self._admins),
+            ts >= fortnight, ts < until,
+        ).group_by(Event.user_id).subquery().c
+        w = (await self._session.execute(select(
+            func.count().filter(waves.today).label("audience"),
+            func.count().filter(waves.radio).label("radio"),
+            func.count().filter(waves.bonus).label("bonus"),
+            func.count().filter(waves.saved).label("saved"),
+            func.sum(waves.requests).label("requests"),
+            func.count().filter(waves.cohort).label("cohort"),
+            func.count().filter(waves.cohort, waves.today).label("returned"),
+            func.count().filter(waves.week).label("week"),
+            func.count().filter(waves.prev).label("prev"),
+        ))).one()
         return MusicReport(
+            recommendations=w.audience, radio=w.radio, bonuses=w.bonus, wave_savers=w.saved,
+            wave_requests=int(w.requests or 0), wave_cohort=w.cohort, wave_returned=w.returned,
+            wave_week=w.week, wave_prev=w.prev,
             until=until.astimezone(TZ),
             visitors=stats.visitors, opens=int(stats.opens),
             previous_visitors=stats.previous_visitors, previous_opens=int(stats.previous_opens),

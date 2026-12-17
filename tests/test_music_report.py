@@ -106,3 +106,20 @@ async def test_report(session: AsyncSession):
     scope.get.side_effect = lambda cls: {PgMusicReports: repo, TelegramNotifier: notifier}[cls]
     await _music_report_job(lambda: scope)
     notifier.notify_admins.assert_awaited_once_with(message)
+
+
+async def test_wave_report_counts_unique_non_admins(session: AsyncSession):
+    session.add_all(UserModel(telegram_id=i) for i in [1, 2, 99])
+    await session.flush()
+    for uid, days, kind in (
+        (1, 7.5, EventKind.WAVE_OPEN), (2, 7.5, EventKind.WAVE_OPEN),
+        (1, 0.5, EventKind.WAVE_OPEN), (1, 0.5, EventKind.WAVE_RADIO),
+        (1, 0.5, EventKind.WAVE_SAVE), (1, 0.5, EventKind.WAVE_SAVE),
+        (1, 0.5, EventKind.WAVE_REQUEST), (99, 0.5, EventKind.WAVE_BONUS),
+    ):
+        session.add(UserEventModel(user_id=uid, kind=kind.value, created_at=END - days * DAY))
+    await session.flush()
+    r = await PgMusicReports(session, config()).daily(END)
+    assert r.wave_requests == r.wave_savers == r.radio == r.recommendations == 1
+    assert (r.wave_returned, r.wave_cohort, r.wave_week, r.wave_prev) == (1, 2, 1, 2)
+    assert r.bonuses == r.sent == 0

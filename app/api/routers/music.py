@@ -2,15 +2,17 @@
 
 Как у фильмов, файлов сервер не отдаёт: «тыңдау» — это трек в чате с ботом. Ответы
 персональные, поэтому в общий Redis-кэш каталога не попадают (как и избранное).
-Музыка бесплатна: гейта подписки здесь нет ни на одной ручке.
+Отправка музыки бесплатна. Дополнительные настройки волны требуют подписки.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Annotated, Literal
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, PositiveInt
 
 from app.api.deps.auth import get_current_user
 from app.api.deps.rate_limit import rate_limit
@@ -44,12 +46,14 @@ from app.application.services.music_delivery_service import (
 )
 from app.application.services.music_library_service import MusicLibraryService
 from app.application.services.playlist_service import PlaylistService, PlaylistView
+from app.application.services.wave_service import WaveService
 from app.config.music import ALL_MIXES, CHART_MIXES
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
 from app.domain.music.collections import get_collection
 from app.domain.music.search import exact_song
 from app.domain.music.seo import artist_key_from_slug, artist_slug
+from app.domain.music.wave import Station
 
 # Лимиты — данные. Чтение щедрое: за одной вышкой (CGNAT) сидят сотни людей.
 _read = Depends(rate_limit(limit=240, window_seconds=60, scope="music_read"))
@@ -129,19 +133,25 @@ async def get_track(
 
 @router.get("/collections", response_model=list[CollectionOut], dependencies=[_read])
 async def collections(
+    wave: FromDishka[WaveService],
     music: FromDishka[MusicCatalogService],
     _user: User = Depends(get_current_user),
 ) -> list[CollectionOut]:
     """Готовые плейлисты из каталога: хиты недели, новые, лучшие."""
-    return [collection_out(view) for view in await music.collections(_now(), ALL_MIXES)]
+    views = await wave.charts(ALL_MIXES) or await music.collections(_now(), ALL_MIXES)
+    return [collection_out(view) for view in views]
 
 
 @router.get("/collections/{key}", response_model=CollectionDetailOut, dependencies=[_read])
 async def collection(
     key: str,
+    wave: FromDishka[WaveService],
     music: FromDishka[MusicCatalogService],
     _user: User = Depends(get_current_user),
 ) -> CollectionDetailOut:
+    snapshot = await wave.charts(ALL_MIXES, key)
+    if snapshot:
+        return collection_detail(snapshot[0])
     found = get_collection(key) or next((c for c in CHART_MIXES if c.key == key), None)
     if found is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -397,3 +407,51 @@ async def save_shared(
     if playlist is None:
         raise HTTPException(status_code=404, detail="playlist_not_found")
     return PlaylistOut.from_domain(playlist, config.bot.username, user.telegram_id)
+
+
+class StationIn(BaseModel):
+    seeds: list[Annotated[PositiveInt, Field(le=2147483647)]] = Field(
+        default_factory=list, max_length=10,
+    )
+    mode: Literal["mix", "familiar", "discover"] = "mix"
+    genre: str = Field(default="", max_length=24)
+    discovery: int = Field(default=40, ge=0, le=100)
+    daily: bool = False
+
+
+class WaveIn(BaseModel):
+    action: Literal[
+        "open", "radio", "configure", "next", "more", "less", "hide", "block", "reset",
+        "save", "restore", "stats", "daily", "again", "request", "favorite",
+    ] = "open"
+    station: StationIn | None = None
+    track_id: int | None = Field(default=None, ge=1, le=2147483647)
+    slot: int = Field(default=0, ge=0, le=4)
+
+
+class WaveOut(BaseModel):
+    tracks: list[TrackOut]
+    reasons: list[str]
+    station: Station
+    saved: list[Station]
+    stats: list[tuple[str, int]]
+    expires_at: datetime | None
+
+
+@router.post("/wave", dependencies=[_write])
+async def wave_action(
+    body: WaveIn,
+    service: FromDishka[WaveService],
+    user: User = Depends(get_current_user),
+) -> WaveOut:
+    station = Station(**body.station.model_dump()) if body.station else None
+    try:
+        result = await service.wave(user, _now(), body.action, station, body.track_id, body.slot)
+    except PermissionError as exc:
+        raise HTTPException(403, "subscription_required") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "invalid_wave") from exc
+    return WaveOut(
+        tracks=tracks_out(result.tracks), reasons=result.reasons, station=result.station,
+        saved=result.saved, stats=result.stats, expires_at=result.expires_at,
+    )

@@ -24,6 +24,15 @@ class MusicReport:
     added: int
     catalog: int
     history_days: int
+    recommendations: int = 0
+    radio: int = 0
+    bonuses: int = 0
+    wave_savers: int = 0
+    wave_requests: int = 0
+    wave_returned: int = 0
+    wave_cohort: int = 0
+    wave_week: int = 0
+    wave_prev: int = 0
 
 
 def _trend(current: int, previous: int) -> str:
@@ -67,4 +76,15 @@ def render_music_report(r: MusicReport) -> str:
         f"🎵 Каталогта — {r.catalog} ән (+{r.added})",
         f"Қолданушылар қосқан әндер — {r.uploads}",
     ])
+    if r.recommendations or r.wave_week or r.wave_cohort:
+        lines += ["", "<b>Жеке ұсыныстар</b>",
+                  f"Ұсыныстарды ашқан — {r.recommendations} адам · радио — {r.radio}",
+                  f"Жазылым мүмкіндіктерін қолданған — {r.bonuses}",
+                  f"Ұсынылған әнді сұрату — {r.wave_requests} рет"]
+        if r.recommendations:
+            lines.append(f"Ән сақтағандар — {r.wave_savers} "
+                         f"({100 * r.wave_savers / r.recommendations:.0f}%)")
+        lines.append(f"Аптадағы адам саны — {r.wave_week} ({_trend(r.wave_week, r.wave_prev)})")
+        if r.wave_cohort:
+            lines.append(f"7 күннен кейін оралғандар — {r.wave_returned}/{r.wave_cohort}")
     return "\n".join(lines)

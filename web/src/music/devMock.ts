@@ -50,6 +50,14 @@ function detail(entry: (typeof PLAYLISTS)[number]): PlaylistDetail {
 export function mockMusic(path: string, url: URL, init?: RequestInit): { handled: boolean; data?: unknown; status?: number } {
   const method = init?.method ?? "GET";
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+  if (path === "/api/music/wave") {
+    if (["daily", "save", "stats"].includes(String(body.action))) return { handled: true, status: 403 };
+    const tracks = TRACKS.filter(t => t.id !== body.track_id);
+    return { handled: true, data: {
+      tracks, reasons: tracks.map(() => "Тыңдаушылар таңдауы"), saved: [], stats: [], expires_at: null,
+      station: body.station ?? { mode: "mix", genre: "", discovery: 40, daily: false, seeds: [] },
+    } };
+  }
   if (path === "/api/music/home") {
     const home: MusicHome = {
       recent: [...TRACKS].reverse(),

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 
-import { AudioLines, Crown, Disc3, Globe2, Headphones, Heart, Mic2, MoonStar, PartyPopper, Radio, Flame, Loader2, Music2, Plus, Search, SearchX, Sparkles, Trophy, TrendingUp, Users, X, type LucideIcon } from "../ui-kit/adapters/icons";
+import { AudioLines, Crown, Disc3, Globe2, Headphones, Heart, Mic2, MoonStar, PartyPopper, Radio, Flame, Loader2, Music2, Search, SearchX, Sparkles, Trophy, TrendingUp, Users, X, type LucideIcon } from "../ui-kit/adapters/icons";
 
 import ExternalSongs from "./components/ExternalSongs";
 
@@ -28,12 +28,15 @@ export const COLLECTION_ICONS: Record<string, LucideIcon> = {
   apple_kz: Music2,
   shazam_kz: AudioLines,
   youtube_kz: TrendingUp,
+  day_hits: AudioLines,
+  rising: TrendingUp,
   week_hits: Flame,
   new: Sparkles,
   best: Trophy,
 };
 
 interface HomeViewProps {
+  wave: ReactNode;
   home: MusicHome | null;
   collections: Collection[];
   publicPlaylists: Playlist[];
@@ -130,6 +133,7 @@ export default function HomeView(props: HomeViewProps) {
         </label>
       </div>
 
+      <div hidden={searching}>{props.wave}</div>
       {searching ? (
         <div className="px-2 pt-2">
           {results === null ? (
@@ -156,21 +160,6 @@ export default function HomeView(props: HomeViewProps) {
         </div>
       ) : (
         <>
-          <div className="mx-4 mt-2 overflow-hidden rounded-3xl qm-gradient p-5 text-white shadow-[0_16px_40px_rgba(124,58,237,0.3)]">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-white/70">QazaqMusic</p>
-                <h1 className="mt-1 text-[22px] font-extrabold leading-tight tracking-tight">Бәріміз бірге толтыратын музыка</h1>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-white/80">
-                  Әнді бас — ол чатқа келеді, экран сөнсе де ойнайды. Плейлист жина, досыңа бөліс, жоқ әнді ботқа жібер.
-                </p>
-              </div>
-              <Music2 size={40} className="shrink-0 text-white/80" />
-            </div>
-            <button onClick={onAdd} className="mt-4 flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[14px] font-bold text-music-600 active:scale-95">
-              <Plus size={16} /> Ән қосу
-            </button>
-          </div>
 
           {failed && !home && (
             <div className="px-4 py-10 text-center">

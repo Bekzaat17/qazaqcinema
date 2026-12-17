@@ -3,7 +3,7 @@
 // Устроен как кинотеатр: сервер музыку не хранит и не стримит, «тыңдау» — это треки в чате
 // с ботом, где их по порядку играет плеер Telegram (в том числе с выключенным экраном).
 // Поэтому «Ойнату» у плейлиста отправляет весь список, а тап по треку внутри списка — он
-// и всё, что после него. Раздел бесплатный: ни пэйволла, ни подарков.
+// и всё, что после него. Песни бесплатны. Дополнительные настройки волны входят в подписку кинотеатра.
 //
 // Оверлеи живут стеком, и нативная кнопка «назад» Telegram закрывает верхний из них.
 
@@ -11,11 +11,13 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Clapperboard, Home, Library, PlusCircle, User, type LucideIcon } from "../ui-kit/adapters/icons";
 
+import Paywall from "../components/Paywall";
+import WavePanel from "./WavePanel";
 import BotStartSheet from "../components/BotStartSheet";
 import { LoadError, NotInTelegram, SessionExpired } from "../components/States";
 import Toast from "../components/Toast";
 import { useTelegramBackButton } from "../hooks/useTelegramBackButton";
-import { ApiError, api, SessionExpiredError } from "../lib/api";
+import { ApiError, api, SessionExpiredError, type Tariff } from "../lib/api";
 import { BOT_USERNAME, getInitData, haptic, openTelegramLink } from "../lib/telegram";
 import { Brand } from "../ui-kit";
 import AddView from "./AddView";
@@ -339,22 +341,49 @@ function MusicScreens() {
     if (playlist) openTelegramLink(shareLink(playlist.share_url, `🎧 «${playlist.title}» плейлисі`));
   }, [playlist]);
 
+  const [tariffs, setTariffs] = useState<Tariff[] | null>(null);
+  const [station, setStation] = useState({ key: 0, seeds: [] as number[] });
+  function startWave(tracks: Track[]) {
+    setOpenTrack(null);
+    setOpenList(null);
+    setTab("home");
+    setStation(prev => ({ key: prev.key + 1, seeds: tracks.slice(0, 10).map(t => t.id) }));
+    window.scrollTo({ top: 0 });
+  }
+  async function subscribe() {
+    try {
+      const items = await api.tariffs();
+      if (!items.length) throw new Error();
+      setTariffs(items);
+    } catch { setToast("Тарифтерді жүктеу мүмкін болмады"); }
+  }
+  async function afterPayment() {
+    setTariffs(null);
+    setStation(prev => ({ key: prev.key + 1, seeds: [] }));
+    setToast("Жазылым күйі жаңартылуда");
+  }
+
   // «Назад» Telegram закрывает верхний оверлей.
-  const overlayOpen = Boolean(sheetTrack || pickerTrack || prompt || botSheet || openList || openTrack);
+  const overlayOpen = Boolean(tariffs || sheetTrack || pickerTrack || prompt || botSheet || openList || openTrack);
   const closeTop = useCallback(() => {
-    if (botSheet) setBotSheet(false);
+    if (tariffs) setTariffs(null);
+    else if (botSheet) setBotSheet(false);
     else if (prompt) setPrompt(null);
     else if (pickerTrack) setPickerTrack(null);
     else if (sheetTrack) setSheetTrack(null);
     else if (openTrack !== null) setOpenTrack(null);
     else if (openList) setOpenList(null);
-  }, [botSheet, prompt, pickerTrack, sheetTrack, openTrack, openList]);
+  }, [tariffs, botSheet, prompt, pickerTrack, sheetTrack, openTrack, openList]);
   useTelegramBackButton(overlayOpen, closeTop);
 
   return (
     <>
       {tab === "home" && (
         <HomeView
+          key={station.key}
+          wave={<WavePanel seed={station.seeds}
+            onStarted={() => setStation(prev => prev.key === station.key ? { ...prev, seeds: [] } : prev)} busy={sending} onSend={send} onMore={setSheetTrack}
+            onSubscribe={() => void subscribe()} onToast={setToast} />}
           home={home}
           collections={collections}
           publicPlaylists={publicPlaylists}
@@ -385,6 +414,7 @@ function MusicScreens() {
 
       {openList && (
         <ListScreen
+          onRadio={startWave}
           data={list}
           failed={listFailed}
           busy={sending}
@@ -447,7 +477,10 @@ function MusicScreens() {
 
       {sentCount !== null && <SentBar count={sentCount} onClose={clearSent} />}
 
+      {tariffs && <Paywall open heading="QazaqCinema жазылымы" movie={null} tariffs={tariffs} onClose={() => setTariffs(null)}
+        onPending={afterPayment} onPaid={afterPayment} onError={setToast} />}
       <TrackSheet
+        onRadio={track => startWave([track])}
         track={sheetTrack}
         onClose={() => setSheetTrack(null)}
         onSend={(track) => void send([track])}

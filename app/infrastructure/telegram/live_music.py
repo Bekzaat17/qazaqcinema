@@ -84,7 +84,8 @@ def artist_channels(query: str) -> dict[str, tuple[str, ...]]:
 
 def fallback_handles(query: str) -> list[str]:
     # Не обходить весь пул подряд. Каналы обеих групп попадают в начало очереди.
-    first, second = KZ_CHANNELS, OTHER_CHANNELS
+    first: tuple[str, ...] = KZ_CHANNELS
+    second: tuple[str, ...] = OTHER_CHANNELS
     if query.isascii():
         first, second = second, first
     # Оставляем опорные каналы, остальные меняем с запросом.

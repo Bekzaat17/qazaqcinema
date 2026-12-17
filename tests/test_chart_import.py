@@ -72,8 +72,11 @@ async def test_resume_and_uncertain_delivery(tracks, monkeypatch):
     monkeypatch.setattr(ci.asyncio, "sleep", AsyncMock())
     jobs = ci.queue(tracks, sources, None, 2, "publish")
     ci.preview(jobs)
-    with pytest.raises(TimeoutError):
-        await ci.process(jobs, True, object(), "bot")
+    recover = AsyncMock()
+    monkeypatch.setattr(ci, "recover", recover)
+    client = object()
+    assert await ci.process(jobs, True, client, "bot") == 1
+    recover.assert_awaited_once_with(client, "bot", tracks, only="0002.mp3")
     assert send.await_count == 2
     assert [j[0] for j in ci.queue(tracks, sources, None, 3, "publish")] == ["0003.mp3"]
     assert len(list(ci.music.HOME.glob("*.pending"))) == 1

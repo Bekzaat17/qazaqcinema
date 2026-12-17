@@ -76,6 +76,7 @@ class IngestResult:
 class CollectionView:
     collection: Collection
     tracks: list[Track]
+    total: int | None = None
 
 
 # Окно «хитов недели» — скользящие 7 суток: подборка не пустеет в понедельник утром.

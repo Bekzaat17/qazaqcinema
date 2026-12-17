@@ -140,3 +140,27 @@ export const musicApi = {
   saveShared: (code: string) =>
     request<Playlist>(`${BASE}/shared/${encodeURIComponent(code)}/save`, { method: "POST" }),
 };
+
+export interface Station {
+  seeds: number[];
+  mode: "mix" | "familiar" | "discover";
+  genre: string;
+  discovery: number;
+  daily: boolean;
+}
+
+export interface Wave {
+  tracks: Track[];
+  reasons: string[];
+  station: Station;
+  saved: Station[];
+  stats: [string, number][];
+  expires_at: string | null;
+}
+
+export type WaveAction = "open" | "radio" | "configure" | "next" | "more" | "less" | "hide"
+  | "block" | "reset" | "save" | "restore" | "stats" | "daily" | "again" | "request" | "favorite";
+
+export const waveRequest = (action: WaveAction, data: {
+  station?: Station; track_id?: number; slot?: number;
+} = {}) => request<Wave>(BASE + "/wave", body("POST", { action, ...data }));

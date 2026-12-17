@@ -61,6 +61,7 @@ from app.application.ports.security import InitDataVerifier
 from app.application.ports.session import SessionStore
 from app.application.ports.storage import PosterStorage
 from app.application.ports.telegram import TelegramNotifier
+from app.application.ports.wave import WaveStore
 from app.application.services.activity_service import UserActivityService
 from app.application.services.analytics_service import AnalyticsService
 from app.application.services.auth_service import AuthService
@@ -93,6 +94,7 @@ from app.application.services.subscription_service import SubscriptionService
 from app.application.services.support_access_service import SupportAccessService
 from app.application.services.support_service import SupportService
 from app.application.services.video_retention_service import VideoRetentionService
+from app.application.services.wave_service import WaveService
 from app.config.settings import AppConfig, load_config
 from app.domain.channel.cards import style_for_channel
 from app.domain.channel.content.kinds import ContentKind
@@ -137,6 +139,7 @@ from app.infrastructure.db.repositories.music import (
     PgTrackRepository,
 )
 from app.infrastructure.db.repositories.music_report import PgMusicReports
+from app.infrastructure.db.repositories.wave import PgWaveStore
 from app.infrastructure.db.riddle_repositories import PgPublicationGate, PgRiddleAnswerRepository
 from app.infrastructure.images.cards_pillow import PillowCardRenderer
 from app.infrastructure.images.pillow import PillowImageProcessor
@@ -403,6 +406,13 @@ class RequestProvider(Provider):
     music_requests_repo = provide(PgMusicRequestRepository, provides=MusicRequestRepository)
     music_chart_log = provide(PgMusicChartLog, provides=MusicChartLog)
     music_reports = provide(PgMusicReports)
+    wave_store = provide(PgWaveStore)
+    wave_service = provide(WaveService)
+
+    @provide
+    def waves(self, store: PgWaveStore) -> WaveStore:
+        return store
+
     music_catalog = provide(MusicCatalogService)
     music_library = provide(MusicLibraryService)
     playlists = provide(PlaylistService)

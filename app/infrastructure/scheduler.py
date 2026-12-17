@@ -100,6 +100,7 @@ from app.domain.catalog.daily import TZ
 from app.domain.channel.holidays import POST_TIMES as HOLIDAY_POST_TIMES
 from app.domain.channel.holidays import review_notes
 from app.infrastructure.db.repositories.music_report import PgMusicReports
+from app.infrastructure.db.repositories.wave import PgWaveStore
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,13 @@ async def _daily_report_job(container: AsyncContainer) -> None:
             # Никто из админов не получил сводку (не нажал /start / заблокировал бота).
             # Это не повод ронять джоб — цифры не потеряны, они всегда в БД.
             logger.warning("Ежедневный отчёт не доставлен ни одному админу")
+
+
+async def _music_digest_job(container: AsyncContainer) -> None:
+    async with container() as scope:
+        store = await scope.get(PgWaveStore)
+        if await store.refresh(datetime.now(UTC)):
+            logger.info("QazaqMusic: ночные подборки обновлены")
 
 
 async def _music_report_job(container: AsyncContainer) -> None:
@@ -494,5 +502,10 @@ def build_scheduler(
         misfire_grace_time=4 * 3600,
         coalesce=True,
         max_instances=1,
+    )
+    scheduler.add_job(
+        _music_digest_job, CronTrigger(hour=3, minute=30, timezone=REPORT_TZ),
+        args=[container], id="music_digest", misfire_grace_time=3600,
+        coalesce=True, max_instances=1,
     )
     return scheduler

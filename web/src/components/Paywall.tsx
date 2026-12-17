@@ -16,6 +16,7 @@ type KaspiInit = { number: string | null; name: string | null; link: string | nu
 interface PaywallProps {
   open: boolean;
   movie: Movie | null;
+  heading?: string;
   tariffs: Tariff[];
   onClose: () => void;
   /** Kaspi: чек принят. Статус приходит с сервера — обычно доступ открыт сразу. */
@@ -25,7 +26,7 @@ interface PaywallProps {
   onError: (msg: string) => void;
 }
 
-export default function Paywall({ open, movie, tariffs, onClose, onPending, onPaid, onError }: PaywallProps) {
+export default function Paywall({ open, movie, heading, tariffs, onClose, onPending, onPaid, onError }: PaywallProps) {
   const [selected, setSelected] = useState<string>("");
   const [step, setStep] = useState<"choose" | "kaspi">("choose");
   const [kaspi, setKaspi] = useState<KaspiInit | null>(null);
@@ -114,7 +115,7 @@ export default function Paywall({ open, movie, tariffs, onClose, onPending, onPa
         {step === "choose" ? (
           <>
             <h2 id="paywall-title" className="text-xl font-extrabold tracking-tight text-text">
-              {movie ? `«${movie.title_kk}» көру үшін` : "Жазылым рәсімдеу"}
+              {movie ? `«${movie.title_kk}» көру үшін` : heading ?? "Жазылым рәсімдеу"}
             </h2>
             <p className="mt-1 text-sm text-muted">Тарифті таңдап, төлеу тәсілін таңдаңыз.</p>
 

@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.db.base import Base
@@ -135,3 +136,21 @@ class MusicChartPostModel(Base):
     week: Mapped[date] = mapped_column(Date, primary_key=True)
     channel_message_id: Mapped[int] = mapped_column(BigInteger)
     posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MusicPreferencesModel(Base):
+    __tablename__ = "music_preferences"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.telegram_id", ondelete="CASCADE"), primary_key=True,
+        autoincrement=False,
+    )
+    settings: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class MusicDigestModel(Base):
+    __tablename__ = "music_digest"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    day: Mapped[date] = mapped_column(Date)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB)
