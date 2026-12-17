@@ -62,7 +62,8 @@ class IngestOutcome(StrEnum):
 class RenameOutcome(StrEnum):
     RENAMED = "renamed"
     NOT_FOUND = "not_found"
-    FORBIDDEN = "forbidden"    # не загружал этот трек и не админ
+    FORBIDDEN = "forbidden"
+    CONFLICT = "conflict"
     BAD_FORMAT = "bad_format"  # нет «Орындаушы — Атауы»
 
 
@@ -308,7 +309,16 @@ class MusicCatalogService:
         name = parse_name(raw)
         if name is None:
             return RenameOutcome.BAD_FORMAT
+        # The label is shared by everyone, but Telegram still serves the original audio.
+        # Owners can tidy spelling, case and punctuation, never swap in another song.
+        if not is_admin and (
+            search_key(name.performer) != search_key(track.performer)
+            or search_key(name.title) != search_key(track.title)
+            or not search_key(name.title) or not search_key(name.performer)
+        ):
+            return RenameOutcome.CONFLICT
         await self._tracks.rename(track.id, name.title, name.performer)
+        logger.info("Music edit track=%d actor=%d admin=%s", track.id, user_id, is_admin)
         return RenameOutcome.RENAMED
 
     async def request(self, user_id: int, query: str, now: datetime) -> int | None:

@@ -69,6 +69,9 @@ RENAME_PROMPT = (
 _RENAME_REPLIES = {
     RenameOutcome.RENAMED: "✅ Аты түзетілді. Енді іздеуде жаңа атымен шығады.",
     RenameOutcome.NOT_FOUND: "Бұл ән табылмады.",
+    RenameOutcome.CONFLICT: (
+        "Ән мен орындаушыны ауыстыруға болмайды. Қате болса, қолдау қызметіне жазыңыз."
+    ),
     RenameOutcome.FORBIDDEN: "Атын тек әнді қосқан адам түзете алады.",
     RenameOutcome.BAD_FORMAT: "Орындаушы мен атауын сызықшамен бөліп жазыңыз: Қайрат Нұртас — Ауру",
 }

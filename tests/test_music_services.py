@@ -570,8 +570,11 @@ async def test_only_uploader_or_admin_renames_and_format_is_checked() -> None:
     assert await service.rename(track_id, 7, False, "А — Б") is RenameOutcome.FORBIDDEN
     assert await service.rename(track_id, 42, False, "Ауру") is RenameOutcome.BAD_FORMAT
     assert await service.rename(404, 42, False, "А — Б") is RenameOutcome.NOT_FOUND
-    assert await service.rename(track_id, 42, False, "Ninety One — Сен") is RenameOutcome.RENAMED
-    assert (tracks.rows[track_id].performer, tracks.rows[track_id].title) == ("Ninety One", "Сен")
+    for wrong in ("ARO — Қимастық жыры", "Қайрат Нұртас — Сен", "ARO — Ауру"):
+        assert await service.rename(track_id, 42, False, wrong) is RenameOutcome.CONFLICT
+    assert tracks.rows[track_id].title == "Ауру"
+    fixed = await service.rename(track_id, 42, False, "ҚАЙРАТ НҰРТАС — Ауру!")
+    assert fixed is RenameOutcome.RENAMED
     assert await service.rename(track_id, 1, True, "Dimash — Sinful") is RenameOutcome.RENAMED
 
 
