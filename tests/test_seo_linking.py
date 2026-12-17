@@ -14,8 +14,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.api.routers.public_seo import _category_links, _newest
+from app.api.routers.public_seo import _TEMPLATES, _CatalogItem, _category_links, _newest
+from app.application.services.seo_service import SeoBuilder
+from app.domain.catalog.categories import CATEGORIES
 from app.domain.entities.movie import Movie
+from app.domain.seo.hubs import category_hub
+from app.domain.seo.pagination import paginate
 
 
 def _dated(movie_id: int, created_at: datetime | None) -> Movie:
@@ -90,3 +94,24 @@ def test_newest_ignores_movies_without_date() -> None:
 
 def test_newest_is_none_when_no_movie_has_date() -> None:
     assert _newest([_dated(1, None)]) is None
+
+
+def test_hub_html_exposes_local_names_and_first_page_answers() -> None:
+    builder = SeoBuilder("https://qazaqcinema.kz", "qazaqcinema_bot")
+    movie = _movie(214, ["disney"], "Мұзды өлке 2")
+    movie.title_ru = "Холодное сердце 2"
+    item = _CatalogItem(movie, builder.movie_seo(movie))
+    hub = category_hub(CATEGORIES["disney"])
+    for page in (1, 2):
+        pager = paginate(path=hub.path, page=page, total=50, size=48)
+        meta = builder.hub_seo(hub, count=50, page_suffix=pager.title_suffix, movies=[movie])
+        html = _TEMPLATES.get_template("hub.html").render(
+            seo=meta, total=50, items=[item], pager=pager, disney=[item] if page == 1 else [],
+            site_url="https://qazaqcinema.kz", bot_username="qazaqcinema_bot",
+            site_jsonld=builder.site_jsonld(), jsonld="{}",
+        )
+        assert 'href="' + item.seo.path + '"' in html
+        assert "Мұзды өлке 2</span>" in html
+        assert ("FAQPage" in html) == (page == 1)
+        assert (meta.faq[0].answer in html) == (page == 1)
+        assert ("Disney мультфильмдері қазақша</h2>" in html) == (page == 1)

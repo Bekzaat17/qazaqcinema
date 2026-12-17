@@ -413,3 +413,31 @@ def test_long_kazakh_alias_is_dropped_instead_of_cutting_the_title() -> None:
 
     assert "Монстрлар" not in meta.title_tag
     assert "қазақша" in meta.title_tag
+
+
+def test_hub_answers_use_real_titles_and_escape_script_end() -> None:
+    hub = category_hub(CATEGORIES["anime"])
+    movie = _movie(title_kk="Аниме </script>")
+    meta = _seo().hub_seo(hub, count=15, movies=[movie, movie])
+    assert meta.faq[0].answer.count(movie.title_kk) == 1
+    assert "</script>" not in meta.faq_jsonld
+    first = json.loads(meta.faq_jsonld)["mainEntity"][0]
+    assert first["acceptedAnswer"]["text"] == meta.faq[0].answer
+    assert "@qazaqcinema_bot" in meta.faq_jsonld
+
+
+def test_cartoon_title_keeps_generic_and_studio_searches() -> None:
+    meta = _seo().hub_seo(category_hub(CATEGORIES["disney"]), count=217)
+    assert "Қазақша мультфильмдер" in meta.title_tag
+    assert "Disney" in meta.title_tag
+    assert meta.title_tag.endswith("QazaqCinema")
+    assert "217" in meta.faq_jsonld
+
+
+
+def test_movie_title_keeps_local_name_before_generic_words() -> None:
+    movie = _movie(title_kk="Мұзды өлке 2", title_ru="Холодное сердце 2")
+    meta = _seo().movie_seo(movie)
+    assert "Мұзды өлке 2" in meta.title_tag
+    assert "Холодное сердце 2" in meta.title_tag
+    assert len(meta.title_tag) <= 65

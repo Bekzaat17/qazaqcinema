@@ -73,6 +73,7 @@ from app.domain.music.track import track_key
 from app.domain.seo.hubs import (
     COLLECTIONS,
     Hub,
+    category_hub,
     collection_hub,
     indexable_years,
     parse_year,
@@ -429,7 +430,20 @@ async def hub_page(
     if not total:
         raise HTTPException(status_code=404, detail="hub is empty")
 
-    meta = seo.hub_seo(hub, count=total, page_suffix=pager.title_suffix)
+    meta = seo.hub_seo(
+        hub, count=total, page_suffix=pager.title_suffix, movies=[it.movie for it in items]
+    )
+    # В разделе есть и другие студии. Отбираем только проверенные мультфильмы.
+    disney: list[_CatalogItem] = []
+    if slug == "disney" and page == 1:
+        disney = [
+            it for it in items
+            if (it.movie.title_ru, it.movie.year) in {
+                ("Моана", 2016), ("Моана 2", 2024), ("Зверополис", 2016),
+                ("Зверополис 2", 2025), ("Холодное сердце", 2013),
+                ("Холодное сердце 2", 2019), ("Рапунцель", 2010), ("Энканто", 2021),
+            }
+        ]
     site = config.public_origin.rstrip("/")
 
     return _TEMPLATES.TemplateResponse(
@@ -439,6 +453,7 @@ async def hub_page(
             **(await _nav(catalog, seo, active=slug)).context,
             "items": items,
             "pager": pager,
+            "disney": disney,
             # Счётчик в подписи — по ВСЕМУ хабу, а не по видимым карточкам: иначе
             # на второй странице «186 фильм» превратилось бы в «48 фильм».
             "total": total,
@@ -466,9 +481,7 @@ async def sitemap(
     site = config.public_origin.rstrip("/")
     movies = await catalog.all_movies()
 
-    # Приоритет 1.0 — у каталога, а не у корня: корень отдаёт SPA
-    # Mini App (краулеру там показывать нечего, кроме «откройте в Telegram»), а /catalog —
-    # настоящая серверная страница со всем контентом и перелинковкой на карточки фильмов.
+    # Главная описывает сервис, каталог ведёт на карточки фильмов.
     #
     # ⚠️ `lastmod` у ХАБОВ обязателен (иначе автоотправка в Indexing API их не заметит):
     # скрипт `/root/google_indexer.py` шлёт повторно только то, у чего дата свежее
@@ -479,7 +492,7 @@ async def sitemap(
         _url_entry(
             f"{site}{_CATALOG_PATH}", priority="1.0", changefreq="daily", lastmod=_newest(movies)
         ),
-        _url_entry(f"{site}/", priority="0.9", changefreq="daily", lastmod=_newest(movies)),
+        _url_entry(f"{site}/", priority="0.9", changefreq="monthly"),
     ]
     # ⚠️ Страницы пагинации в карте обязательны: карточки, до которых можно дойти только
     # со второй страницы, иначе остаются без единой ссылки в карте — а именно по ней
@@ -608,9 +621,9 @@ async def llms_txt(
                 "Разделы",
                 [
                     LlmsLink(
-                        link.category.title_kk,
+                        category_hub(link.category).heading_kk,
                         f"{site}{link.path}",
-                        f"{link.category.title_ru}, {link.count} шт.",
+                        f"{category_hub(link.category).heading_ru}, {link.count} шт.",
                     )
                     for link in _category_links(await catalog.category_counts())
                 ],

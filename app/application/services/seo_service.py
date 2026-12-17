@@ -117,7 +117,7 @@ class HubSeo:
     intro: str  # лид-абзац (kk + ru)
     tags: list[str] = field(default_factory=list)
     faq: list[FaqItem] = field(default_factory=list)  # видимый блок «вопрос — ответ»
-    faq_jsonld: str = "{}"  # FAQPage тем же содержимым (см. `landing.FAQ_TEMPLATES`)
+    faq_jsonld: str = "{}"  # FAQPage тем же содержимым (см. `landing.faq_for`)
     jsonld: str = "{}"
     crumbs: list[Crumb] = field(default_factory=list)
     crumbs_jsonld: str = "{}"
@@ -163,7 +163,9 @@ class SeoBuilder:
         kk_alias = f" ({movie.title_kk})" if movie.title_kk != display else ""
         title_tag = f"{display}{kk_alias} қазақша — көру онлайн | {BRAND}"
         if len(title_tag) > _TITLE_MAX:
-            title_tag = _clip(f"{heading} — көру онлайн | {BRAND}", _TITLE_MAX)
+            title_tag = f"{display}{kk_alias} қазақша | {BRAND}"
+        if len(title_tag) > _TITLE_MAX:
+            title_tag = _clip(f"{heading} | {BRAND}", _TITLE_MAX)
 
         year = f" ({movie.year})" if movie.year else ""
         lead = f"{display}{kk_alias}{year} — қазақ тілінде (на казахском) онлайн көру."
@@ -201,7 +203,9 @@ class SeoBuilder:
             crumbs_jsonld=self._crumbs_jsonld(crumbs),
         )
 
-    def hub_seo(self, hub: Hub, count: int = 0, page_suffix: str = "") -> HubSeo:
+    def hub_seo(
+        self, hub: Hub, count: int = 0, page_suffix: str = "", *, movies: Sequence[Movie] = ()
+    ) -> HubSeo:
         """Мета страницы-хаба: H1/текст под ШИРОКИЙ запрос, а не под название фильма.
 
         Одна сборка на раздел, подборку и год: различаются они только текстами и правилом
@@ -216,7 +220,12 @@ class SeoBuilder:
         heading, heading_ru, intro = hub.heading_kk, hub.heading_ru, hub.intro
 
         canonical = f"{self._site}{hub.path}"
-        title_tag = _clip(f"{heading} — {heading_ru} | {BRAND}", 65 - len(page_suffix))
+        title = f"{heading} — {heading_ru} | {BRAND}"
+        if hub.slug == "disney":
+            title = f"{heading} — Disney, Pixar | {BRAND}"
+        if len(title + page_suffix) > 65:
+            title = f"{heading} | {BRAND}"
+        title_tag = _clip(title, 65 - len(page_suffix))
         title_tag += page_suffix
 
         # В description сразу обе формулировки + число позиций: сниппет отвечает на запрос
@@ -236,7 +245,8 @@ class SeoBuilder:
             tags = _unique([heading_ru, *hub.tags])[:10]
             crumb_name = heading
 
-        faq = faq_for(heading_ru, count)
+        examples = _unique([movie.title_kk for movie in movies])[:4]
+        faq = faq_for(hub.slug, heading, heading_ru, count, examples, self._bot)
         crumbs = [Crumb("Каталог", "/catalog"), Crumb(crumb_name)]
 
         return HubSeo(

@@ -7,11 +7,14 @@
 <a class="card" href="{{ it.seo.path }}">
   <span class="shot">
     <img src="{{ site_url }}{{ it.movie.poster_url | thumb }}" alt="{{ it.seo.heading }}"
-         width="142" height="213" loading="lazy" decoding="async" />
+         width="142" height="213" {% if loop is defined and loop.first %}loading="eager" fetchpriority="high"{% else %}loading="lazy"{% endif %} decoding="async" />
     {% if it.movie.rating is not none %}
     <span class="rate">★ {{ "%.1f"|format(it.movie.rating) }}</span>
     {% endif %}
   </span>
   <span class="t">{{ it.seo.heading }}</span>
+  {% if it.movie.title_kk != (it.movie.title_ru or it.movie.title_original or it.movie.title_kk) %}
+  <span class="s">{{ it.movie.title_kk }}</span>
+  {% endif %}
   {% if it.movie.year %}<span class="s">{{ it.movie.year }}</span>{% endif %}
 </a>

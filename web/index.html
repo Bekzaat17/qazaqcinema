@@ -2,13 +2,13 @@
 <html lang="kk">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#09090b" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <title>QazaqCinema — қазақша мультфильмдер, аниме және фильмдер онлайн</title>
     <meta
       name="description"
-      content="QazaqCinema — қазақ тіліндегі сирек мультфильмдер мен аниме. Telegram-да онлайн көріңіз. Мультфильмы и аниме с казахской озвучкой."
+      content="Қазақша мультфильмдер, аниме және фильмдер. QazaqCinema каталогынан таңдап, Telegram-да көріңіз. Кино с казахской озвучкой в @qazaqcinema_bot."
     />
     <meta
       name="keywords"
@@ -17,17 +17,92 @@
     <link rel="canonical" href="https://qazaqcinema.kz/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="QazaqCinema" />
-    <meta property="og:locale" content="kk" />
+    <meta property="og:locale" content="kk_KZ" />
     <meta property="og:title" content="QazaqCinema — қазақша мультфильмдер мен аниме" />
     <meta
       property="og:description"
       content="Қазақ тіліндегі сирек мультфильмдер мен аниме. Telegram-да онлайн көріңіз."
     />
     <meta property="og:image" content="https://qazaqcinema.kz/logo.png" />
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <meta property="og:url" content="https://qazaqcinema.kz/" />
+    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@graph":[
+        {"@type":"Organization","@id":"https://qazaqcinema.kz/#org","name":"QazaqCinema",
+         "url":"https://qazaqcinema.kz/","logo":"https://qazaqcinema.kz/logo.png",
+         "sameAs":["https://t.me/qazaqcinema_bot"]},
+        {"@type":"WebSite","@id":"https://qazaqcinema.kz/#site","name":"QazaqCinema",
+         "alternateName":"Qazaq Cinema","url":"https://qazaqcinema.kz/","inLanguage":["kk","ru"],
+         "publisher":{"@id":"https://qazaqcinema.kz/#org"}}
+      ]}
+    </script>
+    <script>
+      if (/tgWebApp(Data|Platform|Version)=/.test(location.hash + location.search)) {
+        document.documentElement.setAttribute("data-tg", "");
+      }
+    </script>
+    <style>
+      [data-tg] .cinema-home { display:none }
+      .cinema-home { max-width:780px;margin:auto;padding:clamp(24px,6vw,64px) 22px;color:#fafafa;font:17px/1.6 system-ui,sans-serif }
+      .cinema-home .wordmark { display:flex;align-items:center;gap:12px;font-weight:800;font-size:23px }
+      .cinema-home h1 { font-size:clamp(32px,6vw,54px);line-height:1.1;font-weight:800;letter-spacing:-.035em;margin:32px 0 20px;text-wrap:balance }
+      .cinema-home h2 { font-size:23px;font-weight:700;margin:36px 0 14px }
+      .cinema-home p { color:#c1c6d1;margin:10px 0 16px }
+      .cinema-home nav { display:flex;flex-wrap:wrap;gap:10px }
+      .cinema-home a { color:#83c8ff;text-decoration:underline;text-underline-offset:3px }
+      .cinema-home nav a { background:#181b23;color:white;border:1px solid #343947;border-radius:14px;padding:10px 16px;text-decoration:none;font-weight:600 }
+      .cinema-home nav a.primary { background:#155bc7;border-color:#2579e8 }
+      .cinema-home nav a:hover { border-color:#83c8ff }
+      .cinema-home details { border-top:1px solid #313745;padding:14px 0 }
+      .cinema-home summary { cursor:pointer;font-weight:600 }
+    </style>
+    <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="cinema-home">
+        <div class="wordmark"><img src="/logo.png" width="44" height="44" alt="" /> QazaqCinema</div>
+        <h1>Қазақша мультфильмдер, аниме және кино</h1>
+        <p>QazaqCinema — Telegram-да қазақ тілінде кино көруге арналған шағын қосымша.
+          Каталогтан фильмді таңдаңыз. <a href="https://t.me/qazaqcinema_bot">@qazaqcinema_bot</a>
+          видеоны жеке чатыңызға жібереді.</p>
+        <nav aria-label="Бастау">
+          <a class="primary" href="https://t.me/qazaqcinema_bot?start=web">Telegram-да ашу</a>
+          <a href="/catalog">Толық каталог</a>
+        </nav>
+        <h2>Бүгін не көресіз?</h2>
+        <nav aria-label="Бөлімдер">
+          <a href="/catalog/disney">Қазақша мультфильмдер</a>
+          <a href="/catalog/anime">Аниме</a>
+          <a href="/catalog/film">Фильмдер</a>
+          <a href="/catalog/kids">Балаларға</a>
+          <a href="/catalog/new">Жаңа түскен</a>
+          <a href="/catalog/popular">Танымал</a>
+        </nav>
+        <h2 id="faq">Жиі қойылатын сұрақтар</h2>
+        <details open>
+          <summary>Қазақша дубляждалған мультфильмдерді қайдан көруге болады?</summary>
+          <p><a href="/catalog/disney">Мультфильмдер бөлімінен</a> Disney, Pixar және басқа
+            студиялардың туындыларын табасыз. Мультфильмнің бетін ашып, «Telegram-да көру» батырмасын басыңыз.</p>
+        </details>
+        <details>
+          <summary>QazaqCinema тегін бе?</summary>
+          <p>Каталогты еркін қарай аласыз. Күн сайын бір фильм тегін көрсетіледі.
+            Бүгінгі тегін фильмді Telegram-дағы басты беттен көріңіз. Қалған фильмдерге жазылым қажет.</p>
+        </details>
+        <details lang="ru">
+          <summary>Как найти фильм или аниме с казахской озвучкой?</summary>
+          <p>Откройте <a href="/catalog">каталог QazaqCinema</a> и введите название на казахском
+            или русском языке. У продолжений проверьте год выпуска. Для просмотра нужен Telegram.</p>
+        </details>
+        <details lang="ru">
+          <summary>Какой Telegram-бот открывает QazaqCinema?</summary>
+          <p>Перейдите в <a href="https://t.me/qazaqcinema_bot">@qazaqcinema_bot</a>,
+            нажмите «Старт» и откройте мини-приложение. Один выбранный сервисом фильм
+            доступен бесплатно каждый день. Для остальных нужна подписка.</p>
+        </details>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

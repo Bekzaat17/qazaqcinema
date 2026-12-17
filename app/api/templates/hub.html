@@ -20,7 +20,7 @@
     <meta property="og:description" content="{{ seo.description }}" />
     <script type="application/ld+json">{{ jsonld | safe }}</script>
     <script type="application/ld+json">{{ seo.crumbs_jsonld | safe }}</script>
-    <script type="application/ld+json">{{ seo.faq_jsonld | safe }}</script>
+    {% if pager.page == 1 %}<script type="application/ld+json">{{ seo.faq_jsonld | safe }}</script>{% endif %}
     <script type="application/ld+json">{{ site_jsonld | safe }}</script>
 {% endblock %}
 
@@ -42,13 +42,24 @@
 
       {% include "_filters.html" %}
 
+      {% if disney %}
+      <section>
+        <h2 class="blockh">Disney мультфильмдері қазақша</h2>
+        <div class="chips facts">
+          {% for it in disney %}
+          <a class="chip" href="{{ it.seo.path }}">{{ it.movie.title_kk }} · {{ it.movie.year }}</a>
+          {% endfor %}
+        </div>
+      </section>
+      <h2 class="blockh">Барлық мультфильмдер</h2>
+      {% endif %}
       <div class="grid">
         {% for it in items %}{% include "_card.html" %}{% endfor %}
       </div>
 
       {% include "_pager.html" %}
 
-      {% if seo.faq %}
+      {% if pager.page == 1 and seo.faq %}
       <section class="block faq">
         <h2 class="blockh">Жиі қойылатын сұрақтар</h2>
         {# ⚠️ Тот же текст уходит в разметку FAQPage — она обязана повторять ВИДИМОЕ:
