@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 
-import { AudioLines, Crown, Disc3, Globe2, Headphones, Heart, Mic2, MoonStar, PartyPopper, Radio, Flame, Loader2, Music2, Search, SearchX, Sparkles, Trophy, TrendingUp, Users, X, type LucideIcon } from "../ui-kit/adapters/icons";
+import { Loader2, Search, SearchX, X } from "../ui-kit/adapters/icons";
 
 import ExternalSongs from "./components/ExternalSongs";
 
@@ -10,30 +10,6 @@ import { musicApi, type Collection, type MusicHome, type Playlist, type Track } 
 import PlaylistCover from "./components/PlaylistCover";
 import TrackList from "./components/TrackList";
 import { tracksLabel } from "./format";
-
-/** Значок готовой подборки по её ключу (подпись приходит с бэка). */
-export const COLLECTION_ICONS: Record<string, LucideIcon> = {
-  vip_qazaq: Crown,
-  hip_hop: Headphones,
-  qazaq: Music2,
-  global: Globe2,
-  rap: Mic2,
-  kz_rap: AudioLines,
-  toi: PartyPopper,
-  night: MoonStar,
-  love: Heart,
-  dance: Disc3,
-  k_pop: Sparkles,
-  nostalgia: Radio,
-  apple_kz: Music2,
-  shazam_kz: AudioLines,
-  youtube_kz: TrendingUp,
-  day_hits: AudioLines,
-  rising: TrendingUp,
-  week_hits: Flame,
-  new: Sparkles,
-  best: Trophy,
-};
 
 interface HomeViewProps {
   wave: ReactNode;
@@ -52,7 +28,7 @@ interface HomeViewProps {
 }
 
 const DEBOUNCE_MS = 350;
-const SHELF_SHOWN = 8;
+const SHELF_SHOWN = 4;
 
 function useTrackSearch(query: string) {
   const [results, setResults] = useState<Track[] | null | "error">(null);
@@ -78,11 +54,10 @@ function useTrackSearch(query: string) {
   return results;
 }
 
-function Section({ Icon, title, children }: { Icon: LucideIcon; title: string; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-6">
       <h2 className="mb-2 flex items-center gap-2 px-4 text-lg font-bold tracking-tight text-text">
-        <Icon size={18} className="shrink-0 text-music" />
         {title}
       </h2>
       <div className="px-2">{children}</div>
@@ -94,14 +69,14 @@ function Rail({ children }: { children: ReactNode }) {
   return <div className="no-scrollbar -mx-2 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-1">{children}</div>;
 }
 
-function Tile({ seed, Icon, title, caption, onClick }: { seed: string; Icon?: LucideIcon; title: string; caption: string; onClick: () => void }) {
+function Tile({ seed, collectionKey, title, caption, onClick }: { seed: string; collectionKey?: string; title: string; caption?: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="w-36 shrink-0 snap-start text-left motion-safe:transition-transform motion-safe:active:scale-[0.98]">
-      <div className="aspect-square overflow-hidden rounded-3xl shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
-        <PlaylistCover seed={seed} Icon={Icon} />
+    <button onClick={onClick} className="w-[39vw] max-w-44 shrink-0 snap-start text-left motion-safe:transition-transform motion-safe:active:scale-[0.98]">
+      <div className="aspect-square overflow-hidden rounded-2xl shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
+        <PlaylistCover seed={seed} collectionKey={collectionKey} />
       </div>
       <p className="mt-2 truncate text-[14px] font-semibold text-text">{title}</p>
-      <p className="line-clamp-2 text-[12px] leading-snug text-faint">{caption}</p>
+      {caption && <p className="truncate text-xs text-faint">{caption}</p>}
     </button>
   );
 }
@@ -109,6 +84,7 @@ function Tile({ seed, Icon, title, caption, onClick }: { seed: string; Icon?: Lu
 export default function HomeView(props: HomeViewProps) {
   const { home, collections, publicPlaylists, failed, busy, onRetry, onSend, onMore, onOpenCollection, onOpenPlaylist, onRequest, onAdd } = props;
   const [query, setQuery] = useState("");
+  const [showPopular, setShowPopular] = useState(false);
   const [showAllNew, setShowAllNew] = useState(false);
   const results = useTrackSearch(query);
   const searching = query.trim().length > 0;
@@ -177,15 +153,14 @@ export default function HomeView(props: HomeViewProps) {
           )}
 
           {collections.length > 0 && (
-            <Section Icon={Music2} title="Дайын плейлистер">
+            <Section title="Дайын плейлистер">
               <Rail>
                 {collections.map((collection) => (
                   <Tile
                     key={collection.key}
                     seed={collection.title}
-                    Icon={COLLECTION_ICONS[collection.key]}
+                    collectionKey={collection.key}
                     title={collection.title}
-                    caption={`${tracksLabel(collection.track_count)} · ${collection.subtitle}`}
                     onClick={() => onOpenCollection(collection)}
                   />
                 ))}
@@ -194,7 +169,7 @@ export default function HomeView(props: HomeViewProps) {
           )}
 
           {publicPlaylists.length > 0 && (
-            <Section Icon={Users} title="Тыңдаушылардың плейлистері">
+            <Section title="Тыңдаушылардың плейлистері">
               <Rail>
                 {publicPlaylists.map((playlist) => (
                   <Tile
@@ -210,13 +185,15 @@ export default function HomeView(props: HomeViewProps) {
           )}
 
           {home && home.popular.length > 0 && (
-            <Section Icon={TrendingUp} title="Танымал">
-              <TrackList tracks={home.popular.slice(0, 10)} numbered busy={busy} onSend={onSend} onMore={onMore} />
+            <Section title="Танымал">
+              <TrackList tracks={showPopular ? home.popular : home.popular.slice(0, SHELF_SHOWN)} numbered busy={busy} onSend={onSend} onMore={onMore} />
+              {home.popular.length > SHELF_SHOWN && <button className="px-2 py-2 text-sm text-music"
+                onClick={() => setShowPopular(!showPopular)}>{showPopular ? "Жинау" : "Тағы көрсету"}</button>}
             </Section>
           )}
 
           {home && home.recent.length > 0 && (
-            <Section Icon={Sparkles} title="Жаңа қосылған">
+            <Section title="Жаңа қосылған">
               <TrackList tracks={showAllNew ? home.recent : home.recent.slice(0, SHELF_SHOWN)} busy={busy} onSend={onSend} onMore={onMore} />
               {!showAllNew && home.recent.length > SHELF_SHOWN && (
                 <button onClick={() => setShowAllNew(true)} className="mx-2 mt-1 w-[calc(100%-16px)] rounded-2xl bg-surface py-2.5 text-[14px] font-semibold text-muted active:bg-elevated">
@@ -227,7 +204,7 @@ export default function HomeView(props: HomeViewProps) {
           )}
 
           {home && home.requests.length > 0 && (
-            <Section Icon={Search} title="Іздеп жүр, бірақ әлі жоқ">
+            <Section title="Іздеп жүр, бірақ әлі жоқ">
               <p className="px-2 pb-2 text-[13px] text-muted">Сізде бар ма? Ботқа жіберіңіз — бәрі рақмет айтады 🙌</p>
               <div className="flex flex-wrap gap-2 px-2">
                 {home.requests.map((request) => (

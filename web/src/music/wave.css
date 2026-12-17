@@ -1,16 +1,49 @@
-.qm-card {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  border: 1px solid #ffffff16;
-  border-radius: 24px;
-  padding: 16px;
-  color: white;
-  background:
-    radial-gradient(ellipse at 95% 0, #94488180, transparent 70%),
-    linear-gradient(120deg, #35235f, #50296a 70%, #462257);
+.qm-hero {
+  display: block;
+  width: 100%;
+  text-align: center;
+  color: #fff;
+  padding-bottom: 8px;
 }
-.qm-personal { padding-top: 10px; }
+.qm-silk {
+  display: block;
+  width: 100%;
+  height: clamp(132px, 43vw, 260px);
+  position: relative;
+  overflow: hidden;
+  mix-blend-mode: screen;
+}
+.qm-silk::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("./art/wave.webp") center / 122% 100% no-repeat;
+  opacity: .86;
+}
+.qm-silk svg { position: relative; width: 100%; height: 100%; }
+.qm-player {
+  background: radial-gradient(ellipse 55% 42% at 50% 34%, #48275d61, transparent);
+}
+.qm-art {
+  display: block;
+  width: min(76vw, 360px, 42vh);
+  width: min(76vw, 360px, 42svh);
+  margin: clamp(6px, 3vh, 36px) auto 0;
+  aspect-ratio: 1;
+  border-radius: 22px;
+  box-shadow: 0 14px 34px #0006;
+}
+.qm-player button:focus-visible, .qm-hero:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qm-player button, .qm-hero > span:last-child { transition: transform 160ms ease-out; }
+  .qm-player button:enabled:active, .qm-hero:active > span:last-child { transform: scale(.97); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qm-silk svg { display: none; }
+}
 .qm-segments {
   display: grid;
   grid-auto-flow: column;
@@ -28,98 +61,4 @@
 .qm-segments button[aria-pressed="true"] {
   background: #ffffffeb;
   color: #32194d;
-}
-.qm-motion button:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
-}
-.qm-motion button:enabled:active { opacity: .85; }
-.qm-bars {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  height: 20px;
-  color: #e6caff;
-}
-.qm-bars i {
-  width: 2px;
-  height: 17px;
-  border-radius: 2px;
-  transform: scaleY(.45);
-  background: currentColor;
-}
-.qm-bars i:nth-child(2) { transform: scaleY(.78); }
-.qm-bars i:nth-child(3) { transform: scaleY(1); }
-.qm-bars i:nth-child(4) { transform: scaleY(.64); }
-.qm-ribbon {
-  position: absolute;
-  pointer-events: none;
-  z-index: -1;
-  width: min(86%, 320px);
-  top: -16px;
-  right: -16%;
-  opacity: .115;
-}
-.qm-record {
-  position: relative;
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: #160f29;
-  box-shadow: 0 0 0 1px #ffffff35, 0 3px 7px #21092966;
-}
-.qm-record::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background:
-    repeating-radial-gradient(circle, transparent 0 2px, #ffffff29 2.5px 3px),
-    conic-gradient(from 30deg, transparent 12%, #d2aaff99 20%, transparent 32%,
-      transparent 62%, #a79cffaa 70%, transparent 82%);
-}
-.qm-preview-disc {
-  position: absolute;
-  z-index: -1;
-  right: -38px;
-  bottom: -28px;
-  width: min(44%, 150px);
-  height: auto;
-  aspect-ratio: 1;
-  opacity: .82;
-}
-.qm-preview-disc::after {
-  content: "";
-  width: 38%;
-  height: 38%;
-  border-radius: 50%;
-  background: radial-gradient(circle, #271247 0 9%, #ff8cbc 11%, #cd5fe7 70%);
-}
-
-@keyframes qm-beat {
-  from { transform: scaleY(.38); }
-  to { transform: scaleY(1); }
-}
-@keyframes qm-spin { to { transform: rotate(1turn); } }
-@keyframes qm-drift {
-  from { transform: translate(-2%, -3%) rotate(-3deg); }
-  to { transform: translate(4%, 5%) rotate(3deg); }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .qm-motion button { transition: transform 160ms ease-out, opacity 160ms ease-out; }
-  .qm-motion button:enabled:active { transform: scale(.975); transition-duration: 80ms; }
-  .qm-bars i { animation: qm-beat .64s ease-in-out infinite alternate; }
-  .qm-bars i:nth-child(2) { animation-duration: .43s; animation-delay: -.31s; }
-  .qm-bars i:nth-child(3) { animation-duration: .57s; animation-delay: -.55s; }
-  .qm-bars i:nth-child(4) { animation-duration: .49s; animation-delay: -.12s; }
-  .qm-bars i:nth-child(5) { animation-duration: .71s; animation-delay: -.88s; }
-  .qm-ribbon { animation: qm-drift 11s ease-in-out infinite alternate; }
-  .qm-record::before { animation: qm-spin 18s linear infinite; }
-  .qm-motion:not([data-moving]) :is(.qm-bars i, .qm-ribbon),
-  .qm-motion:not([data-moving]) .qm-record::before { animation-play-state: paused; }
 }

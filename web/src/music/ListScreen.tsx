@@ -13,14 +13,12 @@ import {
   Bookmark,
   Check,
   Globe,
-  ListMusic,
   LockKeyhole,
   Loader2,
   Pencil,
   Play,
   Share2,
   Trash2,
-  type LucideIcon,
 } from "../ui-kit/adapters/icons";
 
 import { SEND_MAX, type Track } from "./api";
@@ -34,7 +32,7 @@ export interface ListData {
   subtitle: string;
   tracks: Track[];
   isPublic?: boolean;
-  Icon?: LucideIcon;
+  collectionKey?: string;
 }
 
 interface ListScreenProps {
@@ -78,7 +76,7 @@ export default function ListScreen(props: ListScreenProps) {
       <div className="relative">
         <div className="pointer-events-none absolute inset-x-0 top-0 h-96 overflow-hidden" aria-hidden="true">
           <div className="h-full w-full scale-150 opacity-45 blur-3xl">
-            {data && <PlaylistCover seed={data.title} />}
+            {data && <PlaylistCover seed={data.title} collectionKey={data.collectionKey} />}
           </div>
           <div className="absolute inset-0 bg-gradient-to-b from-transparent via-bg/60 to-bg" />
         </div>
@@ -93,7 +91,7 @@ export default function ListScreen(props: ListScreenProps) {
           ) : (
             <>
               <div className="mx-auto mt-2 aspect-square w-48 overflow-hidden rounded-[28px] shadow-[0_20px_50px_rgba(0,0,0,0.5)]">
-                <PlaylistCover seed={data.title} Icon={data.Icon ?? ListMusic} />
+                <PlaylistCover seed={data.title} collectionKey={data.collectionKey} />
               </div>
               <h1 className="mt-5 text-center text-[24px] font-extrabold tracking-tight text-text">{data.title}</h1>
               <p className="mt-1 text-center text-[13px] text-muted">

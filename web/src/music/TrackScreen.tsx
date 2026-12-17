@@ -44,7 +44,7 @@ export default function TrackScreen(props: TrackScreenProps) {
         ) : (
           <>
             <div className="mx-auto mt-2 aspect-square w-48 overflow-hidden rounded-[28px] shadow-[0_20px_50px_rgba(0,0,0,0.5)]">
-              <Cover title={track.title} performer={track.performer} className="h-full w-full" rounded="" textSize="text-5xl" />
+              <Cover title={track.title} performer={track.performer} className="h-full w-full" rounded="" />
             </div>
             <h1 className="mt-5 text-center text-[24px] font-extrabold tracking-tight text-text">{track.title}</h1>
             <button onClick={() => onOpenArtist(detail.artist_slug)} className="mx-auto mt-1 block text-[15px] font-semibold text-music">

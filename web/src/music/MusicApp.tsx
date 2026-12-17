@@ -9,14 +9,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { Clapperboard, Home, Library, PlusCircle, User, type LucideIcon } from "../ui-kit/adapters/icons";
+import { Clapperboard, Home, Library, PlusCircle, type LucideIcon } from "../ui-kit/adapters/icons";
 
 import { ProfileButton } from "../components/TopBar";
 import ProfileSheet from "../components/ProfileSheet";
 import SupportSheet from "../components/SupportSheet";
 import Paywall from "../components/Paywall";
 import { WaveMotion } from "./WaveMotion";
-import WavePanel, { LockedWave } from "./WavePanel";
+import WavePanel from "./WavePanel";
 import BotStartSheet from "../components/BotStartSheet";
 import { LoadError, NotInTelegram, SessionExpired } from "../components/States";
 import Toast from "../components/Toast";
@@ -30,7 +30,7 @@ import PlaylistPicker from "./components/PlaylistPicker";
 import SentBar from "./components/SentBar";
 import TextPrompt from "./components/TextPrompt";
 import TrackSheet from "./components/TrackSheet";
-import HomeView, { COLLECTION_ICONS } from "./HomeView";
+import HomeView from "./HomeView";
 import { musicTarget, navigateApp, shareLink, trackShareUrl } from "./launch";
 import LibraryView from "./LibraryView";
 import ListScreen, { type ListData } from "./ListScreen";
@@ -203,13 +203,13 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
       if (target.kind === "artist") {
         const found = await musicApi.artist(target.slug);
         setPlaylist(null);
-        setList({ kind: "collection", title: found.name, subtitle: "орындаушы", tracks: found.tracks, Icon: User });
+        setList({ kind: "collection", title: found.name, subtitle: "орындаушы", tracks: found.tracks });
         return;
       }
       if (target.kind === "collection") {
         const found = await musicApi.collection(target.key);
         setPlaylist(null);
-        setList({ kind: "collection", title: found.title, subtitle: found.subtitle, tracks: found.tracks, Icon: COLLECTION_ICONS[found.key] });
+        setList({ kind: "collection", title: found.title, subtitle: found.subtitle, tracks: found.tracks, collectionKey: found.key });
         return;
       }
       const found = target.kind === "own" ? await musicApi.playlist(target.id) : await musicApi.shared(target.code);
@@ -389,6 +389,8 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
   }, [playlist]);
 
   const [tariffs, setTariffs] = useState<Tariff[] | null>(null);
+  const [waveOpen, setWaveOpen] = useState(false);
+  const [waveMenu, setWaveMenu] = useState(false);
   const [station, setStation] = useState({ key: 0, seeds: [] as number[] });
   async function startWave(tracks: Track[]) {
     if (expiry <= Date.now() || !expiry) {
@@ -407,6 +409,8 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
     setOpenTrack(null);
     setOpenList(null);
     setTab("home");
+    setWaveMenu(false);
+    setWaveOpen(true);
     setStation(prev => ({ key: prev.key + 1, seeds: tracks.slice(0, 10).map(t => t.id) }));
     window.scrollTo({ top: 0 });
   }
@@ -427,6 +431,13 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
     } catch { setToast("Жазылымды тексеру мүмкін болмады"); }
   }
 
+  useEffect(() => {
+    if (!subscribed || tab !== "home") {
+      setWaveOpen(false);
+      setWaveMenu(false);
+    }
+  }, [subscribed, tab]);
+
   // «Назад» Telegram закрывает верхний оверлей.
   const overlayOpen = Boolean(profileOpen || supportOpen || tariffs || sheetTrack || pickerTrack || prompt || botSheet || openList || openTrack);
   const closeTop = useCallback(() => {
@@ -439,24 +450,22 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
     else if (sheetTrack) setSheetTrack(null);
     else if (openTrack !== null) setOpenTrack(null);
     else if (openList) setOpenList(null);
-  }, [profileOpen, supportOpen, tariffs, botSheet, prompt, pickerTrack, sheetTrack, openTrack, openList]);
-  useTelegramBackButton(overlayOpen, closeTop);
+    else if (waveMenu) setWaveMenu(false);
+    else if (waveOpen) setWaveOpen(false);
+  }, [profileOpen, supportOpen, tariffs, botSheet, prompt, pickerTrack, sheetTrack, openTrack, openList, waveMenu, waveOpen]);
+  useTelegramBackButton(overlayOpen || waveOpen, closeTop);
 
   return (
     <>
       <MusicHeader status={auth.status} onProfile={() => setProfileOpen(true)} />
-      {tab === "home" && (
+      {tab === "home" && (waveOpen && subscribed ? (
+        <WavePanel key={station.key} seed={station.seeds}
+          onStarted={() => setStation(prev => prev.key === station.key ? { ...prev, seeds: [] } : prev)}
+          menu={waveMenu} onMenu={setWaveMenu} onBack={() => setWaveOpen(false)}
+          busy={sending} onSend={send} onMore={setSheetTrack} onDenied={expire} onToast={setToast} />
+      ) : (
         <HomeView
-          key={station.key}
-          wave={
-            <WaveMotion key={subscribed ? "active" : "locked"} paused={overlayOpen}>
-              {subscribed ? (
-                <WavePanel seed={station.seeds}
-                  onStarted={() => setStation(prev => prev.key === station.key ? { ...prev, seeds: [] } : prev)}
-                  busy={sending} onSend={send} onMore={setSheetTrack} onDenied={expire} onToast={setToast} />
-              ) : <LockedWave onOpen={() => void startWave([])} />}
-            </WaveMotion>
-          }
+          wave={<WaveMotion paused={overlayOpen} locked={!subscribed} onOpen={() => void startWave([])} />}
           home={home}
           collections={collections}
           publicPlaylists={publicPlaylists}
@@ -470,7 +479,7 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
           onRequest={(query) => setPrompt({ kind: "request", initial: query })}
           onAdd={() => setTab("add")}
         />
-      )}
+      ))}
       {tab === "library" && (
         <LibraryView
           onMore={setSheetTrack}
@@ -536,6 +545,8 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
                 haptic.light();
                 setOpenList(null);
                 setOpenTrack(null);
+                setWaveOpen(false);
+                setWaveMenu(false);
                 setTab(id);
                 window.scrollTo({ top: 0 });
               }}
