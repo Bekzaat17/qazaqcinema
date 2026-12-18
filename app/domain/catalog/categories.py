@@ -49,6 +49,7 @@ CATEGORIES: dict[str, Category] = {
     "biography": Category("biography", "Биографические", "Өмірбаяндық"),
     "sport": Category("sport", "Спортивные", "Спорт"),
     "documentary": Category("documentary", "Документальные", "Деректі"),
+    "musical": Category("musical", "Мюзиклы", "Мюзикл"),
     # Тематические
     "classic": Category("classic", "Классика", "Классика"),
 }

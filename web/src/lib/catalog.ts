@@ -31,6 +31,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   biography: "Өмірбаяндық",
   sport: "Спорт",
   documentary: "Деректі",
+  musical: "Мюзикл",
   classic: "Классика",
 };
 
