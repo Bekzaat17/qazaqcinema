@@ -168,6 +168,9 @@ class MusicCatalogService:
             file_size=upload.file_size,
             mime_type=upload.mime_type,
             archive_message_id=archive_id,
+            needs_retag=upload.needs_retag or (
+                (upload.performer, upload.title) != (name.performer, name.title)
+            ),
         ))
         if track.id is None:
             return IngestResult(IngestOutcome.HIDDEN)

@@ -179,6 +179,7 @@ async def test_first_upload_lands_in_catalog_archive_and_uploader_library() -> N
     result = await service.ingest(_upload(), 42, _NOW)
     assert result.outcome is IngestOutcome.ADDED and result.track is not None
     assert result.track.archive_message_id == 900
+    assert not result.track.needs_retag
     assert (42, result.track.id) in library.saved
     assert (42, EventKind.TRACK_UPLOAD, str(result.track.id)) in events.added
     # Песню, которую просили «исполнитель название», закрываем.

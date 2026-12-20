@@ -16,6 +16,7 @@ from app.domain.music.search import fold, request_keys, spelling_variant, words
 from app.domain.music.track import DUPLICATE_SECONDS, Track, track_key
 from app.infrastructure.db.models import UserEventModel
 from app.infrastructure.db.music_models import (
+    AudioTagsModel,
     MusicRequestModel,
     MusicRequestVoteModel,
     PlaylistModel,
@@ -60,7 +61,12 @@ class PgTrackRepository:
 
     async def by_unique_id(self, file_unique_id: str) -> Track | None:
         model = await self._session.scalar(
-            select(TrackModel).where(TrackModel.file_unique_id == file_unique_id)
+            select(TrackModel).where(or_(
+                TrackModel.file_unique_id == file_unique_id,
+                TrackModel.id == select(AudioTagsModel.track_id).where(
+                    AudioTagsModel.delivery_id == file_unique_id,
+                ).scalar_subquery(),
+            )).order_by(TrackModel.is_hidden.desc(), TrackModel.id).limit(1)
         )
         return _track_to_domain(model) if model else None
 
@@ -84,6 +90,8 @@ class PgTrackRepository:
             .returning(TrackModel.id)
         )
         inserted = await self._session.scalar(stmt)
+        if inserted is not None and track.needs_retag:
+            self._session.add(AudioTagsModel(track_id=inserted, due=func.now()))
         await self._session.commit()
         if inserted is None:
             existing = await self.by_unique_id(track.file_unique_id)
@@ -180,6 +188,13 @@ class PgTrackRepository:
             update(TrackModel)
             .where(TrackModel.id == track_id)
             .values(title=title, performer=performer, search_key=track_key(performer, title))
+        )
+        await self._session.execute(
+            pg_insert(AudioTagsModel).values(track_id=track_id, due=func.now())
+            .on_conflict_do_update(
+                index_elements=["track_id"],
+                set_={"due": func.now(), "attempts": 0, "staged": None},
+            )
         )
         await self._session.commit()
 

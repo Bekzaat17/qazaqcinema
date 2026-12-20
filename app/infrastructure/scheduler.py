@@ -99,6 +99,7 @@ from app.domain.channel.holidays import POST_TIMES as HOLIDAY_POST_TIMES
 from app.domain.channel.holidays import review_notes
 from app.infrastructure.db.repositories.music_report import PgMusicReports
 from app.infrastructure.db.repositories.wave import PgWaveStore
+from app.infrastructure.telegram.tag_worker import TagWorker
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +179,12 @@ async def _daily_report_job(container: AsyncContainer) -> None:
             # Никто из админов не получил сводку (не нажал /start / заблокировал бота).
             # Это не повод ронять джоб — цифры не потеряны, они всегда в БД.
             logger.warning("Ежедневный отчёт не доставлен ни одному админу")
+
+
+async def _music_tags_job(container: AsyncContainer) -> None:
+    async with container() as scope:
+        worker = await scope.get(TagWorker)
+        await worker.run()
 
 
 async def _music_requests_job(container: AsyncContainer) -> None:
@@ -339,6 +346,10 @@ def build_scheduler(
     content_reminder_hour: int = 12, content_reminder_minute: int = 45,
 ) -> AsyncIOScheduler:
     scheduler = AsyncIOScheduler()
+    scheduler.add_job(
+        _music_tags_job, "interval", minutes=2, args=[container], id="music_tags",
+        max_instances=1, coalesce=True, next_run_time=datetime.now(UTC) + timedelta(seconds=20),
+    )
     scheduler.add_job(
         _expire_due_job,
         "interval",

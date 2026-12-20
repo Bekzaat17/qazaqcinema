@@ -903,6 +903,7 @@ async def test_verified_audio_rechecks_document_before_import(monkeypatch, repla
     else:
         upload, _ = await tg.import_post(bot, -1000000004444, row)
         assert (upload.performer, upload.title) == ("ARO", "Қимастық жыры")
+        assert upload.needs_retag
         client.forward_messages.assert_awaited_once()
     bot.forward_message.assert_not_awaited()
 

@@ -130,6 +130,7 @@ from app.infrastructure.db.repositories import (
     PgUserRepository,
     PgVideoDeliveryRepository,
 )
+from app.infrastructure.db.repositories.audio_tags import TagQueue
 from app.infrastructure.db.repositories.music import (
     PgLibraryRepository,
     PgMusicRequestRepository,
@@ -157,6 +158,7 @@ from app.infrastructure.telegram.music import (
     AiogramRequestNotifier,
 )
 from app.infrastructure.telegram.notifier import AiogramNotifier
+from app.infrastructure.telegram.tag_worker import TagWorker
 
 
 class AppProvider(Provider):
@@ -405,6 +407,8 @@ class RequestProvider(Provider):
     music_requests_repo = provide(PgMusicRequestRepository, provides=MusicRequestRepository)
     music_reports = provide(PgMusicReports)
     charts = provide(KworbCharts, provides=ChartSource)
+    tag_queue = provide(TagQueue)
+    tag_worker = provide(TagWorker)
     wave_store = provide(PgWaveStore)
     wave_service = provide(WaveService)
 

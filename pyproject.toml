@@ -19,6 +19,7 @@ dependencies = [
     "jinja2>=3.1",                   # SSR публичных SEO-страниц (/m/<slug>, /catalog)
     # --- media ---
     "pillow>=11",                    # валидация + нормализация постеров/hero-баннеров
+    "mutagen==1.47.0",
     # --- db ---
     "sqlalchemy[asyncio]>=2.0.36",
     "asyncpg>=0.30",
@@ -121,6 +122,7 @@ ignore = [
 [tool.mypy]
 python_version = "3.13"
 strict = true
+untyped_calls_exclude = ["mutagen"]
 plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 warn_redundant_casts = true
@@ -128,7 +130,7 @@ show_error_codes = true
 exclude = ["migrations/"]
 
 [[tool.mypy.overrides]]
-module = ["apscheduler.*", "telethon.*"]
+module = ["apscheduler.*", "telethon.*", "mutagen.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------

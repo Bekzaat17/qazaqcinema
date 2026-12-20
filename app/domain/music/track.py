@@ -54,6 +54,7 @@ class AudioUpload:
     file_name: str | None = None
     file_size: int | None = None
     mime_type: str | None = None
+    needs_retag: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +80,7 @@ class Track:
     is_hidden: bool = False
     id: int | None = None
     created_at: datetime | None = None
+    needs_retag: bool = False
 
 
 def _repair_mojibake(text: str) -> str:

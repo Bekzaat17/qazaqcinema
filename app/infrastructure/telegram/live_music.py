@@ -579,7 +579,8 @@ async def import_post(bot: Bot, archive: int, row: Source) -> tuple[AudioUpload,
         )
         if verified and (audio.title or "").strip() == verified.original_title:
             upload = replace(
-                upload, title=verified.credit.title, performer=verified.credit.performer,
+                upload, needs_retag=True, title=verified.credit.title,
+                performer=verified.credit.performer,
             )
         name = track_name(upload)
         if (name.performer, name.title) == (row.performer, row.title):

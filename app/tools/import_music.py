@@ -89,6 +89,7 @@ async def publish(
                     upload = AudioUpload(
                         audio.file_id, audio.file_unique_id, audio.duration,
                         title=title, performer=artist, file_name=path.name,
+                        needs_retag=(audio.title, audio.performer) != (title, artist),
                         file_size=audio.file_size, mime_type=audio.mime_type,
                     )
                     result = await service.ingest(

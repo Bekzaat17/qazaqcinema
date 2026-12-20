@@ -144,3 +144,17 @@ class MusicDigestModel(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     day: Mapped[date] = mapped_column(Date)
     payload: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class AudioTagsModel(Base):
+    """Очередь исправлений и второй ключ дедупликации для выданной копии."""
+
+    __tablename__ = "music_audio_tags"
+
+    track_id: Mapped[int] = mapped_column(
+        ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True,
+    )
+    due: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    staged: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    delivery_id: Mapped[str | None] = mapped_column(String(64), unique=True)
