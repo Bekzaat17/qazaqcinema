@@ -1,6 +1,6 @@
 // Басты: поиск по всему каталогу, новые и популярные, и что ищут, но нет.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Loader2, Search, SearchX, X } from "../ui-kit/adapters/icons";
 
@@ -86,32 +86,59 @@ export default function HomeView(props: HomeViewProps) {
   const [query, setQuery] = useState("");
   const [showPopular, setShowPopular] = useState(false);
   const [showAllNew, setShowAllNew] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const touch = useRef<{ x: number; y: number } | null>(null);
   const results = useTrackSearch(query);
   const searching = query.trim().length > 0;
 
   return (
     <div className="pb-6">
       <div className="sticky top-[57px] z-20 bg-bg/90 px-4 pb-2 pt-3 backdrop-blur-xl">
-        <label className="flex items-center gap-2 rounded-2xl border border-white/5 bg-surface px-3.5 py-3 focus-within:border-music/60">
-          <Search size={18} className="text-faint" />
+        <form role="search" onSubmit={event => {
+          event.preventDefault();
+          input.current?.blur();
+        }} className="flex items-center gap-2 rounded-2xl border border-white/5 bg-surface px-3.5 py-3 focus-within:border-music/60">
+          <button type="submit" aria-label="Іздеу" className="-m-2 p-2 text-faint">
+            <Search size={18} />
+          </button>
           <input
+            ref={input}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Ән немесе орындаушы"
             enterKeyHint="search"
-            className="min-w-0 flex-1 bg-transparent text-[15px] text-text placeholder:text-faint focus:outline-none"
+            aria-label="Ән немесе орындаушы"
+            className="min-w-0 flex-1 bg-transparent text-base text-text placeholder:text-faint focus:outline-none"
           />
           {query && (
-            <button onClick={() => setQuery("")} aria-label="Тазалау" className="text-faint">
+            <button type="button" aria-label="Тазалау" className="text-faint"
+              onClick={() => { setQuery(""); input.current?.focus(); }}>
               <X size={18} />
             </button>
           )}
-        </label>
+        </form>
       </div>
 
       <div hidden={searching}>{props.wave}</div>
       {searching ? (
-        <div className="px-2 pt-2">
+        <div className="px-2 pt-2"
+          onTouchStart={event => {
+            const first = event.touches[0];
+            touch.current = event.touches.length === 1 && input.current === document.activeElement
+              ? { x: first.clientX, y: first.clientY } : null;
+          }}
+          onTouchMove={event => {
+            const start = touch.current;
+            if (!start || event.touches.length !== 1) return;
+            const { clientX, clientY } = event.touches[0];
+            const dy = Math.abs(clientY - start.y);
+            if (dy >= 8 && dy > Math.abs(clientX - start.x)) {
+              touch.current = null;
+              input.current?.blur();
+            }
+          }}
+          onWheel={event => { if (event.deltaY) input.current?.blur(); }}
+        >
           {results === null ? (
             <div className="flex justify-center py-10 text-muted"><Loader2 className="ui-spinner" /></div>
           ) : results === "error" ? (
