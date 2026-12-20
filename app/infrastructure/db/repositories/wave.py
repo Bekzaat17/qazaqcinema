@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config.music import ALL_MIXES
 from app.domain.analytics.events import EventKind
 from app.domain.catalog.daily import TZ
+from app.domain.music.rankings import LIVE_MIXES, Rankings, playlists
 from app.domain.music.wave import Taste, trending
 from app.infrastructure.db.models import UserEventModel
 from app.infrastructure.db.music_models import MusicDigestModel, MusicPreferencesModel, TrackModel
@@ -57,11 +58,17 @@ _SIGNALS = text("""
 """)
 
 
+def _track_lists(row: MusicDigestModel | None) -> dict[str, list[int]]:
+    if row is None:
+        return {}
+    return {key: ids for key, ids in row.payload.items() if isinstance(ids, list)}
+
+
 class PgWaveStore:
     def __init__(self, session: AsyncSession) -> None:
         self.db = session
 
-    async def refresh(self, now: datetime) -> bool:
+    async def refresh(self, now: datetime, updates: Rankings | None = None) -> bool:
         if not await self.db.scalar(select(func.pg_try_advisory_xact_lock(-8172401))):
             return False
         day = now.astimezone(TZ).date()
@@ -83,11 +90,24 @@ class PgWaveStore:
         repo = PgTrackRepository(self.db)
         data["new"] = [t.id for t in await repo.list_recent(100) if t.id is not None]
         data["best"] = [t.id for t in await repo.list_popular(100) if t.id is not None]
-        keys = sorted({k for mix in ALL_MIXES for k in mix.keys})
-        catalog = await repo.by_keys(keys)
-        for mix in ALL_MIXES:
-            data[mix.key] = [i for k in mix.keys if k in catalog and (i := catalog[k].id)]
-        await self.db.merge(MusicDigestModel(id=1, day=day, payload=data))
+        # Вложенный снимок хранит только ключи, включая ещё не найденные.
+        # Ночью повторяем их поиск одним пакетным запросом к каталогу.
+        previous = _track_lists(old)
+        feeds: Rankings = {}
+        if old and isinstance(saved := old.payload.get("feeds"), dict):
+            feeds.update(saved)
+        feeds.update({key: rows for key, rows in (updates or {}).items() if rows})
+        mixes = ALL_MIXES + LIVE_MIXES
+        keys = {k for mix in mixes for k in mix.keys}
+        keys.update(k for ranking in feeds.values() for k in ranking)
+        catalog = await repo.by_keys(sorted(keys))
+        visible = await self.visible([i for mix in mixes for i in previous.get(mix.key, [])])
+        data.update(playlists(
+            mixes, feeds, {k: t.id for k, t in catalog.items() if t.id is not None},
+            {k: t.performer for k, t in catalog.items()}, previous, visible,
+        ))
+        payload: dict[str, object] = {**data, "feeds": feeds}
+        await self.db.merge(MusicDigestModel(id=1, day=day, payload=payload))
         await self.db.commit()
         return True
 
@@ -96,8 +116,7 @@ class PgWaveStore:
         return set(await self.db.scalars(stmt))
 
     async def digest(self) -> dict[str, list[int]]:
-        row = await self.db.get(MusicDigestModel, 1)
-        return {k: v for k, v in row.payload.items() if isinstance(v, list)} if row else {}
+        return _track_lists(await self.db.get(MusicDigestModel, 1))
 
     async def load(self, uid: int) -> Taste:
         await self.db.execute(insert(MusicPreferencesModel).values(

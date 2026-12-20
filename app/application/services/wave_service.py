@@ -10,6 +10,7 @@ from app.domain.analytics.events import EventKind
 from app.domain.catalog.daily import TZ
 from app.domain.entities.user import User
 from app.domain.music.collections import COLLECTIONS, Collection, CollectionKind, get_collection
+from app.domain.music.rankings import LIVE_MIXES
 from app.domain.music.search import fold
 from app.domain.music.track import Track
 from app.domain.music.wave import FILTERS, GENRES, MODES, Station, Taste, rank, remember
@@ -39,7 +40,8 @@ class WaveService:
         digest = await self.store.digest()
         if not digest:
             return []
-        choices = (*EXTRA, *(c for c in COLLECTIONS if c.kind != CollectionKind.CURATED), *mixes)
+        internal = (c for c in COLLECTIONS if c.kind != CollectionKind.CURATED)
+        choices = (*LIVE_MIXES, *EXTRA, *internal, *mixes)
         groups = [(c, digest.get(c.key, [])[:c.size]) for c in choices if not key or key == c.key]
         # Обложке достаточно нескольких исполнителей, полный список нужен при открытии.
         ids = list(dict.fromkeys(i for _, group in groups for i in group))

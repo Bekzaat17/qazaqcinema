@@ -10,6 +10,7 @@ authors = [{ name = "beka" }]
 dependencies = [
     # --- bot ---
     "aiogram>=3.13,<4",
+    "aiohttp>=3.9,<4",
     "Telethon==1.46.0",
     # --- api ---
     "fastapi>=0.115",

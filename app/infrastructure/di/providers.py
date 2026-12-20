@@ -39,6 +39,7 @@ from app.application.ports.music import (
     RequestNotifier,
     TrackRepository,
 )
+from app.application.ports.music_charts import ChartSource
 from app.application.ports.payments import PaymentProvider
 from app.application.ports.rate_limit import RateLimiter
 from app.application.ports.repositories import (
@@ -140,6 +141,7 @@ from app.infrastructure.db.repositories.wave import PgWaveStore
 from app.infrastructure.db.riddle_repositories import PgPublicationGate, PgRiddleAnswerRepository
 from app.infrastructure.images.cards_pillow import PillowCardRenderer
 from app.infrastructure.images.pillow import PillowImageProcessor
+from app.infrastructure.music_charts import KworbCharts
 from app.infrastructure.payments.kaspi import KaspiManualProvider
 from app.infrastructure.payments.stars import TelegramStarsProvider
 from app.infrastructure.storage.local import LocalPosterStorage
@@ -402,6 +404,7 @@ class RequestProvider(Provider):
     playlists_repo = provide(PgPlaylistRepository, provides=PlaylistRepository)
     music_requests_repo = provide(PgMusicRequestRepository, provides=MusicRequestRepository)
     music_reports = provide(PgMusicReports)
+    charts = provide(KworbCharts, provides=ChartSource)
     wave_store = provide(PgWaveStore)
     wave_service = provide(WaveService)
 

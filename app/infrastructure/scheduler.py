@@ -78,6 +78,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from dishka import AsyncContainer
 
+from app.application.ports.music_charts import ChartSource
 from app.application.ports.repositories import PaymentRepository
 from app.application.ports.telegram import AdminsUnreachableError, TelegramNotifier
 from app.application.services.analytics_service import AnalyticsService
@@ -180,8 +181,12 @@ async def _daily_report_job(container: AsyncContainer) -> None:
 
 async def _music_digest_job(container: AsyncContainer) -> None:
     async with container() as scope:
+        now = datetime.now(UTC)
+        source = await scope.get(ChartSource)
+        # Не держим транзакцию и блокировку Postgres во время запросов к чартам.
+        updates = await source.fetch(now.astimezone(REPORT_TZ).date())
         store = await scope.get(PgWaveStore)
-        if await store.refresh(datetime.now(UTC)):
+        if await store.refresh(now, updates):
             logger.info("QazaqMusic: ночные подборки обновлены")
 
 
