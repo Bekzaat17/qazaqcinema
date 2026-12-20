@@ -119,6 +119,20 @@ def exact_song(query: str, performer: str, title: str) -> bool:
     return False
 
 
+def title_match(query: str, performer: str, title: str) -> bool:
+    """Название без исполнителя, в том числе без гостевого участия."""
+    q = match_text(query).replace(" ", "")
+    return bool(q) and q in (
+        song_parts(performer, title)[1].replace(" ", ""),
+        match_text(title).replace(" ", ""),
+    )
+
+
+def specific_song(query: str, performer: str, title: str) -> bool:
+    """Только исполнитель вместе с названием однозначно задаёт запись."""
+    return exact_song(query, performer, title) and not title_match(query, performer, title)
+
+
 def related_song(query: str, performer: str, title: str) -> bool:
     """Разрешаем перестановку слов и разные пробелы для выдачи похожих треков."""
     if exact_song(query, performer, title):

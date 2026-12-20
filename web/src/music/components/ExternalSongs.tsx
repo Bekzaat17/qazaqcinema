@@ -21,9 +21,10 @@ interface Props {
 export default function ExternalSongs({ query, local, busy, onMore, onSend, onRequest }: Props) {
   const [limit, setLimit] = useState(FIRST_PAGE);
   const [hits, setHits] = useState<SongHit[]>([]);
-  const [loading, setLoading] = useState(false);
+
   const [exhausted, setExhausted] = useState(false);
-  const { external, needed, more } = searchPage(query, local, limit, exhausted);
+  const { matches, suggestions, external, needed, more } = searchPage(query, local, limit, exhausted);
+  const [loading, setLoading] = useState(needed > 0);
   const [saved, setSaved] = useState<Record<string, Track>>({});
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
@@ -72,7 +73,7 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
   }
 
   return <div className="pb-6">
-    <TrackList tracks={local.slice(0, limit)} busy={busy} onSend={onSend} onMore={onMore} />
+    <TrackList tracks={matches.slice(0, limit)} busy={busy} onSend={onSend} onMore={onMore} />
     {hits.map((hit) => {
       const track = saved[hit.id];
       if (track) return <TrackRow key={hit.id} track={track} busy={busy}
@@ -98,6 +99,10 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
         </button>
       </div>;
     })}
+    {!loading && !hits.length && suggestions.length > 0 && <>
+      <h2 className="px-2 py-2 text-sm font-semibold text-muted">Ұқсас әндер</h2>
+      <TrackList tracks={suggestions} busy={busy} onSend={onSend} onMore={onMore} />
+    </>}
     {hits.length > 0 && <p className="px-3 py-2 text-xs text-muted">
       Жүктеу үшін әнді Telegram чатыңызға жібереміз.
     </p>}

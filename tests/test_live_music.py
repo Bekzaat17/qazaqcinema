@@ -84,7 +84,7 @@ async def test_telegram_transfer():
     assert bot.forward_message.await_count == 2
 
 
-async def test_only_after_empty_catalog(monkeypatch):
+async def test_title_expands_and_excludes_local_duplicates(monkeypatch):
     redis = FakeRedis(decode_responses=True)
     lookup = AsyncMock(return_value=[source()])
     monkeypatch.setattr(tg.live, "search", lookup)
@@ -93,7 +93,7 @@ async def test_only_after_empty_catalog(monkeypatch):
     args = session, limiter, redis, music, "Ауру", user
     music.search.return_value = [SimpleNamespace(performer="Қайрат Нұртас", title="Ауру")]
     assert not await api.search(*args)
-    lookup.assert_not_called()
+    lookup.assert_awaited_once()
     music.search.return_value = [SimpleNamespace(performer="A", title="Аурухана")]
     hits = await api.search(*args)
     assert hits and hits[0].title == "Ауру"
@@ -173,7 +173,9 @@ async def test_rank_catalog_and_expand_on_near_match():
     ]
     music.search.return_value = songs
     rows = await list_tracks(music, "Сені сүйем", "new", 0, 50, User(42))
-    assert [(r.id, r.exact_match) for r in rows] == [(2, True), (1, False), (3, False)]
+    assert [(r.id, r.exact_match) for r in rows] == [(2, True), (3, False), (1, False)]
+    assert [r.suggestion for r in rows] == [False, False, True]
+    assert not any(r.specific_match for r in rows)
     assert tg.exact_song("Қайрат Нұртас — Сені сүйем", "Kairat Nurtas", "Сені сүйем")
     assert not tg.exact_song("Адель", "Kalifarniya & Kairat Nurtas", "Ademi")
 
@@ -370,13 +372,13 @@ def test_rotating_channels():
     assert tg.fallback_handles("Мияги Minor")[0] == "miyagi_black"
     channels = (*tg.KZ_CHANNELS, *tg.OTHER_CHANNELS, *tg.FOCUSED_CHANNELS)
     handles = {handle.lower() for handle in channels}
-    assert len(channels) == len(handles) == 60
+    assert len(channels) == len(handles) == 65
     for artist, group in tg.ARTIST_CHANNELS:
         assert set(group) <= handles
         assert tg.fallback_handles(artist)[0] == group[0]
     for query in ("Жол", "Қаракесек", "Miyagi", "Arctic Monkeys"):
         selection = tg.fallback_handles(query)
-        assert set(selection) == handles and len(selection) == 60
+        assert set(selection) == handles and len(selection) == 65
     assert tg.fallback_handles("Жол") != tg.fallback_handles("Алматы")
 
 
@@ -409,7 +411,7 @@ async def test_exact_global_result_skips_channel_requests():
     msg.file.title = "Ауру (Official Audio)"
     worker = tg.LiveSearch()
     worker.client = AsyncMock(return_value=SimpleNamespace(chats=[ch], messages=[msg]))
-    rows = await worker.find("Ауру")
+    rows = await worker.find("Қайрат Нұртас Ауру")
     assert len(rows) == 1
     worker.client.assert_awaited_once()
     worker.client.get_entity.assert_not_called()
@@ -506,3 +508,94 @@ async def test_artist_channel_search_uses_audio_tags_without_a_caption():
     search = tg.LiveSearch()
     search.client = Client()
     assert [row.title for row in await search.find("Kendrick", artist=artist)] == ["N95"]
+
+
+async def test_title_after_artist_search_reuses_recent_song(monkeypatch):
+    from app.infrastructure.cache.music_search import RecentTitles
+
+    cache = RecentTitles()
+    monkeypatch.setattr(api, "recent_titles", cache)
+    redis = FakeRedis(decode_responses=True)
+    item = source().model_copy(update={"performer": "Kendrick Lamar", "title": "N95"})
+    lookup = AsyncMock(return_value=[item])
+    monkeypatch.setattr(tg.live, "search", lookup)
+    music = AsyncMock()
+    music.search.return_value = []
+    args = AsyncMock(), AsyncMock(), redis, music
+    user = User(42)
+    await api.search(*args, "Kendrick", user)
+    hits = await api.search(*args, "N95", User(43))
+    assert [hit.title for hit in hits] == ["N95"]
+    lookup.assert_awaited_once()
+    assert not await redis.get(f"qm:hit:42:{hits[0].id}")
+    music.search.return_value = [item]
+    assert not await api.search(*args, "Kendrick Lamar - N95", user)
+    lookup.assert_awaited_once()
+    await redis.aclose()
+
+
+def test_recent_titles_bounded_and_expire(monkeypatch):
+    from app.infrastructure.cache import music_search
+
+    cache = music_search.RecentTitles(capacity=1)
+    track = source().model_copy(update={"title": "Money Trees (feat. Jay Rock)"})
+    cache.remember([source(), track])
+    assert not cache.matches("Ауру")
+    assert cache.matches("Money Trees")
+    future = music_search.time.monotonic() + 601
+    monkeypatch.setattr(music_search.time, "monotonic", lambda: future)
+    assert not cache.matches("Money Trees")
+
+
+async def test_cold_title_search_and_continuation_after_empty_global():
+    visited = []
+
+    class Client:
+        async def __call__(self, request):
+            return SimpleNamespace(messages=[], results=[], chats=[])
+
+        async def get_entity(self, handle):
+            channel, _ = sample()
+            channel.username = handle
+            return channel
+
+        async def iter_messages(self, peer, **kwargs):
+            visited.append(peer.username)
+            if peer.username == "kendricklamarmusics":
+                assert kwargs["search"] == "N95"
+                _, msg = sample()
+                msg.file.title = "N95"
+                msg.file.performer = "Kendrick Lamar"
+                yield msg
+
+    worker = tg.LiveSearch()
+    worker.client = Client()
+    rows = await worker.find("N95")
+    assert [(r.performer, r.title) for r in rows] == [("Kendrick Lamar", "N95")]
+    first = set(visited)
+    visited.clear()
+    await worker.find("N95", resume=True, expanded=True)
+    assert 0 < len(visited) <= tg.CHANNEL_LIMIT
+    assert not first.intersection(visited)
+
+
+async def test_title_keeps_searching_after_exact_global_match():
+    ch, first = sample()
+    _, second = sample()
+    second.file.performer = "Another Artist"
+    second.audio.id = 123
+
+    class Client:
+        async def __call__(self, request):
+            return SimpleNamespace(messages=[first], results=[], chats=[ch])
+
+        async def get_entity(self, handle):
+            return ch
+
+        async def iter_messages(self, peer, **kwargs):
+            yield second
+
+    worker = tg.LiveSearch()
+    worker.client = Client()
+    rows = await worker.find("Ауру")
+    assert {r.performer for r in rows} == {"Қайрат Нұртас", "Another Artist"}

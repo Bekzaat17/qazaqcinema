@@ -20,7 +20,7 @@ from aiogram.types import Message
 from pydantic import BaseModel
 
 from app.domain.music.discovery import AUDIO_MIMES, alternate_query
-from app.domain.music.search import exact_song, match_text, related_song
+from app.domain.music.search import exact_song, match_text, related_song, specific_song
 from app.domain.music.track import UNKNOWN_PERFORMER, UNTITLED, AudioUpload, track_key, track_name
 
 SESSION = Path("/var/lib/qzsearch/session.json")
@@ -46,9 +46,12 @@ FOCUSED_CHANNELS = (
     "bastaaudio", "ander_kazaksha_muzykalar", "music_ala_kz", "elita_kz_music", "karakesekrap",
     "janaga_music", "jollyboborchestra", "ander_muzykalar_kazaksha", "qazaqsha_vibe_music",
     "miyagi_abzalov95", "vernyi023", "karakesek_16", "gulbanu200",
+    "kendricklamarmusics", "kendricklamaralbom", "kendricklamarlovers",
+    "kayratnur", "kairatnurtasmyz",
 )
 ARTIST_CHANNELS = (
-    ("Қайрат Нұртас", ("kazamusic2026", "kz_auen")),
+    ("Қайрат Нұртас", ("kazamusic2026", "kz_auen", "kayratnur", "kairatnurtasmyz")),
+    ("Kendrick Lamar", ("kendricklamarmusics", "kendricklamaralbom", "kendricklamarlovers")),
     ("Sadraddin", ("kazakhmusickz", "kazaksha_muzykalar_ander8", "baqyt_qushagynda")),
     ("Қаракесек", ("qrkkrbvv", "karakesek_16")),
     ("Төреғали", ("gulbanu200",)),
@@ -100,7 +103,13 @@ def fallback_handles(query: str) -> list[str]:
     if not preferred and FOCUSED_CHANNELS:
         index = digest[2] % len(FOCUSED_CHANNELS)
         rotated.insert(3, FOCUSED_CHANNELS[index])
-    return list(dict.fromkeys(preferred + pool[:4] + rotated + list(FOCUSED_CHANNELS)))
+    # Глобальная выдача Telegram может быть пуста даже при точном имени файла.
+    # Сохраняем места для крупных музыкальных каналов нужного алфавита.
+    anchors = (
+        ["popularity_english_songs", "kendricklamarmusics", "english_songs0"]
+        if query.isascii() else ["kayratnur", "kazakhmusickz", "kairatnurtasmyz"]
+    )
+    return list(dict.fromkeys(preferred + anchors + pool[:4] + rotated + list(FOCUSED_CHANNELS)))
 
 
 class Source(BaseModel):
@@ -153,12 +162,14 @@ class LiveSearch:
         self.lock = asyncio.Lock()
         self.retry_at = 0.0
         self.peers: dict[str, tuple[float, Any]] = {}
+        self.scanned: dict[str, set[str]] = {}
 
     async def close(self) -> None:
         if self.client:
             await self.client.disconnect()
             self.client = None
             self.peers.clear()
+            self.scanned.clear()
 
     async def connect(self) -> None:
         from telethon import TelegramClient
@@ -213,7 +224,7 @@ class LiveSearch:
 
         def complete() -> bool:
             return len(hits) >= (RESULT_LIMIT if expanded else 10) or any(
-                exact_song(query, row.performer, row.title) for row in hits.values()
+                specific_song(query, row.performer, row.title) for row in hits.values()
             )
 
         def ranked() -> list[Source]:
@@ -225,7 +236,7 @@ class LiveSearch:
         # больше трёх запросов до обхода и 45 сообщений общего поиска.
         alternate = alternate_query(query)
         variants = [(query, 30), (alternate, 15)] if alternate else [(query, 45)]
-        # The expanded pass reuses global hits cached by the API.
+        # Результаты общего поиска уже сохранены в кеше первой страницы.
         for text, limit in ([] if resume else variants):
             if time.monotonic() >= deadline:
                 break
@@ -251,7 +262,7 @@ class LiveSearch:
         parts = re.findall(r"[^\W_]+", query)
         term = max(parts, key=len, default=query)
         # В канале исполнителя ищем по названию песни, а не по имени исполнителя.
-        artists = artist_channels(query)
+        artists = artist_channels(artist or query)
         artist_words = {word for artist in artists for word in artist.split()}
         title_words = [word for word in parts if match_text(word) not in artist_words]
         title_term = max(title_words, key=len, default=term)
@@ -285,7 +296,9 @@ class LiveSearch:
         }
         # Prioritize artist channels from the existing Telegram response.
         # No extra requests or parallel scans for artist searches.
-        words = match_text(query).split()
+        words = match_text(artist or query).split()
+        query_words = match_text(query).split()
+        by_artist = bool(artist) and words[:len(query_words)] == query_words
         focused = {
             name: ch for name, ch in channels.items()
             if words and all(word in match_text(f"{name} {getattr(ch, 'title', '')}")
@@ -310,7 +323,7 @@ class LiveSearch:
                 rows = []
                 username = ch.username.lower()
                 needle = title_term if username in preferred else term
-                if artist and username in focused:
+                if by_artist and username in focused:
                     # В тематических каналах имя часто есть только в тегах аудио.
                     needle = ""
                 async for msg in self.client.iter_messages(
@@ -325,23 +338,30 @@ class LiveSearch:
             except (RPCError, ValueError):
                 return []
 
-        peers_to_scan = list(channels.values())[:CHANNEL_LIMIT]
-        if resume:
-            # Сначала свежие каналы. В первой порции обходим до четырёх.
-            peers_to_scan = peers_to_scan[4:] + peers_to_scan[:4]
+        # Не повторяем один и тот же обход при нажатии «Тағы көрсету».
+        query_id = hashlib.sha256(query.casefold().encode()).hexdigest()
+        visited = self.scanned.pop(query_id, set()) if resume else set()
+        if not expanded:
+            if len(self.scanned) >= 80:
+                self.scanned.pop(next(iter(self.scanned)))
+            self.scanned[query_id] = visited
+        peers_to_scan = [name for name in channels if name not in visited][:CHANNEL_LIMIT]
         # Две операции за раз, по истечении бюджета возвращаем уже найденное.
         for i in range(0, len(peers_to_scan), 2):
             if complete() or time.monotonic() >= deadline:
                 break
             if not expanded and i >= 4 and any(
-                match_text(query) in match_text(row.performer) for row in hits.values()
+                exact_song(query, row.performer, row.title)
+                or match_text(query) in match_text(row.performer) for row in hits.values()
             ):
                 break
             try:
                 async with asyncio.timeout_at(deadline):
                     batches = await asyncio.gather(
-                        *(scan(p) for p in peers_to_scan[i:i+2]), return_exceptions=True,
+                        *(scan(channels[name]) for name in peers_to_scan[i:i+2]),
+                        return_exceptions=True,
                     )
+                    visited.update(peers_to_scan[i:i+2])
             except TimeoutError:
                 break
             for batch in batches:

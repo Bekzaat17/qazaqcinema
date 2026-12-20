@@ -51,7 +51,7 @@ from app.config.music import ALL_MIXES, CHART_MIXES
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
 from app.domain.music.collections import get_collection
-from app.domain.music.search import exact_song
+from app.domain.music.search import exact_song, related_song, specific_song
 from app.domain.music.seo import artist_key_from_slug, artist_slug
 from app.domain.music.wave import Station
 
@@ -98,6 +98,8 @@ async def home(
 
 class SearchTrackOut(TrackOut):
     exact_match: bool = False
+    specific_match: bool = False
+    suggestion: bool = False
 
 
 @router.get("/tracks", response_model=list[SearchTrackOut], dependencies=[_read])
@@ -116,7 +118,9 @@ async def list_tracks(
     rows = [SearchTrackOut.from_domain(t) for t in tracks if t.id is not None]
     for row in rows:
         row.exact_match = exact_song(q, row.performer, row.title)
-    return sorted(rows, key=lambda t: not t.exact_match)
+        row.specific_match = specific_song(q, row.performer, row.title)
+        row.suggestion = bool(q) and not related_song(q, row.performer, row.title)
+    return sorted(rows, key=lambda t: (t.suggestion, not t.exact_match))
 
 
 @router.get("/tracks/{track_id}", response_model=TrackOut, dependencies=[_read])

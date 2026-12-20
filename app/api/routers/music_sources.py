@@ -21,9 +21,9 @@ from app.application.services.music_catalog_service import IngestOutcome, MusicC
 from app.application.services.music_library_service import MusicLibraryService
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
-from app.domain.music.search import artist_hint, exact_song, fold
+from app.domain.music.search import artist_hint, fold, specific_song, title_match
 from app.domain.music.track import track_key
-from app.infrastructure.cache.music_search import SearchPage
+from app.infrastructure.cache.music_search import SearchPage, recent_titles
 from app.infrastructure.telegram.live_music import (
     Source,
     TransferError,
@@ -57,20 +57,29 @@ async def search(
     if not await limiter.hit(f"source_read:{user.telegram_id}", 15, 60):
         raise HTTPException(429, "too_many_requests")
     local = await music.search(query, 50, 0)
-    if any(exact_song(query, t.performer, t.title) for t in local):
+    if any(specific_song(query, t.performer, t.title) for t in local):
         return []
     await session.commit()
     local_keys = {track_key(t.performer, t.title) for t in local}
     page = await SearchPage.load(redis, query)
+    resume = page is not None
+    recent = [row for row in recent_titles.matches(query) if row.key not in local_keys]
+    if recent:
+        page = SearchPage.merge(page, recent, bool(page and page.expanded))
     if page is None or page.needs_more(local_keys, limit, more):
         if not await limiter.hit("source_live:global", 20, 60):
             raise HTTPException(429, "search_busy")
+        artist = artist_hint(query, [track.performer for track in local])
+        if not artist:
+            artist = next((
+                t.performer for t in local if title_match(query, t.performer, t.title)
+            ), "")
         rows = await live.search(
-            query, expanded=more, resume=page is not None,
-            artist=artist_hint(query, [track.performer for track in local]),
+            query, expanded=more, resume=resume, artist=artist,
         )
         if rows is None:
             raise HTTPException(503, "search_unavailable")
+        recent_titles.remember(rows)
         page = SearchPage.merge(page, rows, more)
         await page.store(redis, query)
 
