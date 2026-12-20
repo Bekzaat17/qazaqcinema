@@ -144,6 +144,7 @@ async def add(
     if existing and existing.id is not None:
         if not await library.save(user.telegram_id, existing.id, now):
             raise HTTPException(404, "track_not_found")
+        await music.close_requests(existing, now)
         return TrackOut.from_domain(existing)
     if not await lock.acquire(f"source_add:{source.key}", 45):
         raise HTTPException(409, "import_busy")

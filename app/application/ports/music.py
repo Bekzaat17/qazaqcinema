@@ -198,6 +198,10 @@ class MusicRequestRepository(Protocol):
 
     async def list_open(self, limit: int) -> list[MusicRequest]: ...
 
+    async def reconcile(self, at: datetime) -> int:
+        """Закрыть старые заявки по доступным записям без повторных уведомлений."""
+        ...
+
     async def fulfil(self, keys: Sequence[str], at: datetime) -> list[int]:
         """Закрыть запросы, совпавшие с добавленным треком; вернуть РАЗНЫХ людей, которые
         их оставляли, — им бот напишет, что песня появилась."""

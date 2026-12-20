@@ -27,6 +27,7 @@ from app.domain.entities.user import User
 from app.domain.music.collections import MIXES, get_collection
 from app.domain.music.links import MusicLink
 from app.domain.music.playlist import MAX_PLAYLISTS_PER_USER, Playlist
+from app.domain.music.search import fold
 from app.domain.music.track import AudioUpload, Track, track_key
 
 from tests.fakes import FakeEvents
@@ -126,6 +127,9 @@ class FakeRequests:
 
     async def list_open(self, limit: int) -> list[MusicRequest]:
         return self.open[:limit]
+
+    async def reconcile(self, at: datetime) -> int:
+        return 0
 
     async def fulfil(self, keys: Sequence[str], at: datetime) -> list[int]:
         self.fulfilled.extend(keys)
@@ -634,3 +638,31 @@ async def test_chart_overlap_and_non_chart_exclusion() -> None:
     assert result == {"vip_qazaq": [2], "apple_kz": [2], "shazam_kz": [4], "youtube_kz": [3]}
     await tracks.hide(2)
     assert not (await service.mixes(ALL_MIXES))[0].tracks
+
+
+async def test_request_for_present_artist_or_track_stays_closed() -> None:
+    service, tracks, _, requests, _ = _catalog()
+    await service.ingest(_upload(), 42, _NOW)
+    assert "kairat nurtas" in requests.fulfilled
+    for query in ("Қайрат Нұртас", "Ауру", "Kairat Nurtas — Ауру"):
+        assert await service.request(1, query, _NOW) == 0
+    assert await service.request(1, "Қайрат", _NOW) == 1
+    assert await service.request(1, "Ауру (Remix)", _NOW) == 1
+    await tracks.hide(1)
+    assert await service.request(1, "Ауру", _NOW) == 1
+
+
+async def test_duplicate_and_rename_close_stale_requests_silently() -> None:
+    service, _, _, requests, _ = _catalog()
+    await service.ingest(_upload(), 42, _NOW)
+    requests.voters = [9]
+    for upload in (_upload(), _upload("second")):
+        requests.fulfilled.clear()
+        await service.ingest(upload, 12, _NOW)
+        assert "auru" in requests.fulfilled
+    requests.fulfilled.clear()
+    await service.rename(1, 42, True, "Kendrick Lamar — Money Trees (feat. Jay Rock)")
+    assert fold("Money Trees") in requests.fulfilled
+    assert fold("Kendrick Lamar — Money Trees") in requests.fulfilled
+    assert "auru" not in requests.fulfilled
+    assert not _NOTIFIER.sent

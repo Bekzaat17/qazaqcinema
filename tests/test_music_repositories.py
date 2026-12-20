@@ -286,3 +286,18 @@ async def test_search_short_title_with_or_without_separators(session: AsyncSessi
     for query in ("Ауру", "Auru", "A-U-R-U"):
         rows = await tracks.search(fold(query), 10)
         assert {row.title for row in rows} == {"Ауру", "A-U-R-U"}
+
+
+async def test_old_requests_only_close_for_visible_exact_matches(session: AsyncSession) -> None:
+    tracks, requests = PgTrackRepository(session), PgMusicRequestRepository(session)
+    await tracks.add(_track("a", "Әдемі", "Kairat Nurtas"))
+    await tracks.add(_track("b", "Ауру жүрек соғады жәй", "Абай Кунанбаев"))
+    hidden = await tracks.add(_track("c", "Қимастық жыры", "ARO"))
+    assert hidden.id and await tracks.hide(hidden.id)
+    keep = {"Ауру", "ARO – Қимастық жыры", "Ұмытпа сені жоқ", "Әдемі (Remix)"}
+    close = {"Қайрат Нұртас", "Әдемі", "Әдемі — Қайрат Нұртас"}
+    for query in keep | close:
+        await requests.vote(1, fold(query), query, _NOW)
+    assert await requests.reconcile(_NOW) == len(close)
+    assert {item.query for item in await requests.list_open(20)} == keep
+    assert await requests.reconcile(_NOW) == 0

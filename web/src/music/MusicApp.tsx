@@ -287,7 +287,8 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
           setPlaylistsVersion((v) => v + 1);
         } else {
           const { votes } = await musicApi.requestTrack(value);
-          setToast(votes > 1 ? `Сұраныс қабылданды — сізбен бірге ${votes} адам күтіп жүр` : "Сұраныс қабылданды 🙌");
+          if (votes === 0) setToast("Каталогта бар. Іздеу арқылы таба аласыз.");
+          else setToast(votes > 1 ? `Сұраныс қабылданды — сізбен бірге ${votes} адам күтіп жүр` : "Сұраныс қабылданды 🙌");
           loadHome();
         }
         setPrompt(null);
@@ -472,6 +473,9 @@ function MusicScreens({ initialAuth }: { initialAuth: Auth }) {
           failed={homeFailed}
           busy={sending}
           onRetry={loadHome}
+          onImported={() => {
+            if (home?.requests.length) musicApi.home().then(setHome, () => {});
+          }}
           onSend={(tracks) => void send(tracks)}
           onMore={setSheetTrack}
           onOpenCollection={(c) => setOpenList({ kind: "collection", key: c.key })}

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from app.application.ports.music import (
@@ -27,7 +27,7 @@ from app.application.ports.repositories import UserEventRepository
 from app.domain.analytics.events import EventKind
 from app.domain.music.collections import COLLECTIONS, MIXES, Collection, CollectionKind
 from app.domain.music.playlist import Playlist
-from app.domain.music.search import fold
+from app.domain.music.search import fold, request_keys
 from app.domain.music.seo import canonical_artists
 from app.domain.music.track import (
     AudioUpload,
@@ -141,6 +141,7 @@ class MusicCatalogService:
             if existing.is_hidden or existing.id is None:
                 return IngestResult(IngestOutcome.HIDDEN)
             await self._library.add(uploader_id, existing.id, now)
+            await self.close_requests(existing, now)
             return IngestResult(IngestOutcome.EXISTING, existing)
 
         name = track_name(upload)
@@ -151,6 +152,7 @@ class MusicCatalogService:
         )
         if duplicate is not None and duplicate.id is not None:
             await self._library.add(uploader_id, duplicate.id, now)
+            await self.close_requests(duplicate, now)
             return IngestResult(IngestOutcome.EXISTING, duplicate)
         if archive_id is None:
             archive_id = await self._archive.store(
@@ -171,21 +173,17 @@ class MusicCatalogService:
             return IngestResult(IngestOutcome.HIDDEN)
         await self._library.add(uploader_id, track.id, now)
         await self._events.add(uploader_id, EventKind.TRACK_UPLOAD, str(track.id))
-        # Песню, которую просили, закрываем — запрос сравнивается целиком в любом порядке
-        # «исполнитель название», как его обычно и набирают.
-        voters = await self._requests.fulfil(
-            sorted({
-                search_key(track.title),
-                search_key(f"{track.performer} {track.title}"),
-                search_key(f"{track.title} {track.performer}"),
-            }),
-            now,
-        )
+        voters = await self.close_requests(track, now)
         # Ждавшим песню — личное письмо: человек возвращается сам, а загрузивший помог
         # кому-то конкретному. Себе не пишем: он и так знает, что прислал.
         for voter in [v for v in voters if v != uploader_id][:NOTIFY_MAX]:
             await self._notifier.request_fulfilled(voter, track)
         return IngestResult(IngestOutcome.ADDED, track)
+
+    async def close_requests(self, track: Track, now: datetime) -> list[int]:
+        if track.is_hidden or track.id is None:
+            return []
+        return await self._requests.fulfil(sorted(request_keys(track.performer, track.title)), now)
 
     async def uploaded_by(self, user_id: int) -> int:
         return await self._tracks.count_uploaded(user_id)
@@ -318,15 +316,22 @@ class MusicCatalogService:
         ):
             return RenameOutcome.CONFLICT
         await self._tracks.rename(track.id, name.title, name.performer)
+        await self._requests.fulfil(
+            sorted(request_keys(name.performer, name.title)), datetime.now(UTC)
+        )
         logger.info("Music edit track=%d actor=%d admin=%s", track.id, user_id, is_admin)
         return RenameOutcome.RENAMED
 
     async def request(self, user_id: int, query: str, now: datetime) -> int | None:
-        """Попросить песню, которой нет. None — запрос пустой или слишком длинный."""
+        """None — некорректный запрос, 0 — уже есть в каталоге, иначе число голосов."""
         text = " ".join(query.split())
         key = search_key(text)
         if not (REQUEST_MIN_LEN <= len(key) <= REQUEST_MAX_LEN):
             return None
+        for track in await self._tracks.search(key, PAGE_MAX):
+            if not track.is_hidden and key in request_keys(track.performer, track.title):
+                await self.close_requests(track, now)
+                return 0
         return await self._requests.vote(user_id, key, text[:REQUEST_MAX_LEN], now)
 
     async def hide(self, track_id: int) -> bool:

@@ -16,9 +16,10 @@ interface Props {
   onMore: (track: Track) => void;
   onSend: (tracks: Track[]) => void;
   onRequest: (query: string) => void;
+  onImported: () => void;
 }
 
-export default function ExternalSongs({ query, local, busy, onMore, onSend, onRequest }: Props) {
+export default function ExternalSongs({ query, local, busy, onMore, onSend, onRequest, onImported }: Props) {
   const [limit, setLimit] = useState(FIRST_PAGE);
   const [hits, setHits] = useState<SongHit[]>([]);
 
@@ -80,6 +81,7 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
     try {
       const track = await musicApi.importSong(hit.id);
       library.markSaved(track.id);
+      onImported();
       setSaved((prev) => ({ ...prev, [hit.id]: track }));
       if (send) onSend([track]);
     } catch (e) {

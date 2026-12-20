@@ -174,3 +174,15 @@ def artist_hint(query: str, performers: list[str]) -> str:
         name for name in performers if match_text(name).split()[:len(words)] == words
     }
     return next(iter(matches)) if len(matches) == 1 else ""
+
+
+def request_keys(performer: str, title: str) -> set[str]:
+    """Заявка закрывается по целому названию, имени артиста или их сочетанию."""
+    artist, song = fold(performer), fold(title)
+    keys: set[str] = set()
+    credited, clean = song_parts(performer, title)
+    for name, label in {(artist, song), (credited, clean), (artist, clean)}:
+        keys.update((name, label, f"{name} {label}", f"{label} {name}"))
+        if variant := spelling_variant(label):
+            keys.update((variant, f"{name} {variant}", f"{variant} {name}"))
+    return {key.strip() for key in keys if key.strip()}

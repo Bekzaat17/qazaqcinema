@@ -128,6 +128,7 @@ async def test_title_expands_and_excludes_local_duplicates(monkeypatch):
     assert (await api.add(*submit, user)).id == 22
     bot.forward_message.assert_awaited_once()
     library.save.assert_awaited_once()
+    music.close_requests.assert_awaited_once()
     await redis.aclose()
 
 

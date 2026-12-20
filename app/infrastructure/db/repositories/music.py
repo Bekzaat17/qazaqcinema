@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.application.ports.music import MusicRequest, PlaylistAddOutcome, TrackStats
 from app.domain.analytics.events import EventKind
 from app.domain.music.playlist import Playlist
-from app.domain.music.search import fold, spelling_variant, words
+from app.domain.music.search import fold, request_keys, spelling_variant, words
 from app.domain.music.track import DUPLICATE_SECONDS, Track, track_key
 from app.infrastructure.db.models import UserEventModel
 from app.infrastructure.db.music_models import (
@@ -627,6 +627,39 @@ class PgMusicRequestRepository:
             MusicRequest(model.query, model.votes_count, model.requested_at)
             for model in await self._session.scalars(stmt)
         ]
+
+    async def reconcile(self, at: datetime) -> int:
+        pending = set(await self._session.scalars(
+            select(MusicRequestModel.query_key).where(MusicRequestModel.fulfilled_at.is_(None))
+        ))
+        if not pending:
+            return 0
+        # Один проход по двум колонкам вместо поиска по всему каталогу на каждую заявку.
+        matched: set[str] = set()
+        rows = await self._session.stream(
+            select(TrackModel.performer, TrackModel.title)
+            .where(_visible).execution_options(yield_per=250)
+        )
+        try:
+            async for performer, title in rows:
+                matched.update(pending.intersection(request_keys(performer, title)))
+                if len(matched) == len(pending):
+                    break
+        finally:
+            await rows.close()
+        total = 0
+        keys = sorted(matched)
+        for i in range(0, len(keys), 500):
+            total += await rowcount(
+                self._session,
+                update(MusicRequestModel).where(
+                    MusicRequestModel.query_key.in_(keys[i:i + 500]),
+                    MusicRequestModel.fulfilled_at.is_(None),
+                    MusicRequestModel.requested_at <= at,
+                ).values(fulfilled_at=at),
+            )
+        await self._session.commit()
+        return total
 
     async def fulfil(self, keys: Sequence[str], at: datetime) -> list[int]:
         if not keys:

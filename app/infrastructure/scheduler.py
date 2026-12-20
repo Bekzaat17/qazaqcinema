@@ -78,6 +78,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from dishka import AsyncContainer
 
+from app.application.ports.music import MusicRequestRepository
 from app.application.ports.music_charts import ChartSource
 from app.application.ports.repositories import PaymentRepository
 from app.application.ports.telegram import AdminsUnreachableError, TelegramNotifier
@@ -177,6 +178,13 @@ async def _daily_report_job(container: AsyncContainer) -> None:
             # Никто из админов не получил сводку (не нажал /start / заблокировал бота).
             # Это не повод ронять джоб — цифры не потеряны, они всегда в БД.
             logger.warning("Ежедневный отчёт не доставлен ни одному админу")
+
+
+async def _music_requests_job(container: AsyncContainer) -> None:
+    async with container() as scope:
+        requests = await scope.get(MusicRequestRepository)
+        closed = await requests.reconcile(datetime.now(UTC))
+        logger.info("QazaqMusic: закрыто устаревших заявок %d", closed)
 
 
 async def _music_digest_job(container: AsyncContainer) -> None:
@@ -483,5 +491,10 @@ def build_scheduler(
         _music_digest_job, CronTrigger(hour=3, minute=30, timezone=REPORT_TZ),
         args=[container], id="music_digest", misfire_grace_time=3600,
         coalesce=True, max_instances=1,
+    )
+    scheduler.add_job(
+        _music_requests_job, CronTrigger(hour=4, minute=15, timezone=REPORT_TZ),
+        args=[container], id="music_requests", next_run_time=datetime.now(UTC),
+        coalesce=True, max_instances=1, misfire_grace_time=3600,
     )
     return scheduler

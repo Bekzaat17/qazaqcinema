@@ -19,6 +19,7 @@ interface HomeViewProps {
   failed: boolean;
   busy: boolean;
   onRetry: () => void;
+  onImported: () => void;
   onSend: (tracks: Track[]) => void;
   onMore: (track: Track) => void;
   onOpenCollection: (collection: Collection) => void;
@@ -145,7 +146,7 @@ export default function HomeView(props: HomeViewProps) {
             <p role="alert" className="py-10 text-center text-muted">Іздеу сәтсіз аяқталды. Қайта көріңіз.</p>
           ) : results.length || (query.trim().length >= 3 && query.trim().length <= 120) ? (
             <ExternalSongs key={query.trim()} query={query.trim()} busy={busy} local={results}
-              onMore={onMore} onSend={onSend} onRequest={onRequest} />
+              onMore={onMore} onSend={onSend} onRequest={onRequest} onImported={props.onImported} />
           ) : (
             <div className="py-10 text-center text-muted">
               <SearchX size={32} className="mx-auto mb-3" />
