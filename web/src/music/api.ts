@@ -100,8 +100,8 @@ export const musicApi = {
     query.set("limit", String(params.limit ?? 30));
     return request<Track[]>(`${BASE}/tracks?${query}`);
   },
-  external: (query: string, signal: AbortSignal) =>
-    request<SongHit[]>(`${BASE}/external?q=${encodeURIComponent(query)}`, { signal }),
+  external: (query: string, signal: AbortSignal, limit: number, more: boolean) =>
+    request<SongHit[]>(`${BASE}/external?q=${encodeURIComponent(query)}&limit=${limit}&more=${more}`, { signal }),
   importSong: (id: string) =>
     request<Track>(`${BASE}/external/${id}/add`, { method: "POST" }, { timeoutMs: 30000 }),
   track: (id: number) => request<Track>(`${BASE}/tracks/${id}`),

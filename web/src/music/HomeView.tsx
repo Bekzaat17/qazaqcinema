@@ -116,17 +116,9 @@ export default function HomeView(props: HomeViewProps) {
             <div className="flex justify-center py-10 text-muted"><Loader2 className="ui-spinner" /></div>
           ) : results === "error" ? (
             <p role="alert" className="py-10 text-center text-muted">Іздеу сәтсіз аяқталды. Қайта көріңіз.</p>
-          ) : results.length && (results.some((t) => t.exact_match) || query.trim().length < 3 || query.trim().length > 120) ? (
-            <TrackList tracks={results} busy={busy} onSend={onSend} onMore={onMore} />
-          ) : query.trim().length >= 3 && query.trim().length <= 120 ? (
-            <>
-              <ExternalSongs key={query.trim()} query={query.trim()} busy={busy}
-                related={results.length > 0} onMore={onMore} onSend={onSend} onRequest={onRequest} />
-              {results.length > 0 && <>
-                <h2 className="px-2 pb-2 text-sm font-semibold text-muted">Ұқсас әндер</h2>
-                <TrackList tracks={results} busy={busy} onSend={onSend} onMore={onMore} />
-              </>}
-            </>
+          ) : results.length || (query.trim().length >= 3 && query.trim().length <= 120) ? (
+            <ExternalSongs key={query.trim()} query={query.trim()} busy={busy} local={results}
+              onMore={onMore} onSend={onSend} onRequest={onRequest} />
           ) : (
             <div className="py-10 text-center text-muted">
               <SearchX size={32} className="mx-auto mb-3" />

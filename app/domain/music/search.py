@@ -104,16 +104,18 @@ def exact_song(query: str, performer: str, title: str) -> bool:
     # Сохраняем совпадение в исходном порядке, например Artist — Song (feat. Guest).
     original_artist = match_text(performer).replace(" ", "")
     original_song = match_text(title).replace(" ", "")
+    # Имя исполнителя не завершает поиск, даже если есть его трек в каталоге.
+    if q in (artist, original_artist):
+        return False
     if q in (
-        artist, song, artist + song, song + artist,
-        original_artist, original_song,
+        song, artist + song, song + artist, original_song,
         original_artist + original_song, original_song + original_artist,
     ):
         return True
     # В запросе x может быть частью названия. Убираем только при совпадении артиста.
     if re.search(r"(?i)\s+[xх×]\s+", query):
         joined = match_text(re.sub(r"(?i)\s+[xх×]\s+", " ", query)).replace(" ", "")
-        return joined in (artist, artist + song, song + artist)
+        return joined in (artist + song, song + artist)
     return False
 
 
@@ -128,3 +130,14 @@ def related_song(query: str, performer: str, title: str) -> bool:
     return bool(terms) and all(
         word in compact if len(word) > 1 else word in tokens for word in terms
     )
+
+
+def artist_hint(query: str, performers: list[str]) -> str:
+    """Раскрываем только однозначное имя из локальной выдачи, без сетевых запросов."""
+    words = match_text(query).split()
+    if not words:
+        return ""
+    matches = {
+        name for name in performers if match_text(name).split()[:len(words)] == words
+    }
+    return next(iter(matches)) if len(matches) == 1 else ""

@@ -447,3 +447,62 @@ async def test_alternate_spelling_with_m4a_and_no_file_download():
     bot.download.assert_not_called()
     msg.audio.mime_type = "video/mp4"
     assert tg.candidate(ch, msg, "") is None
+
+
+@pytest.mark.parametrize("query", ["Kendrick", "Kendrick Lamar"])
+async def test_artist_search_pages_reuse_cache_without_duplicates(monkeypatch, query):
+    artist = "Kendrick Lamar"
+    assert not tg.exact_song(query, artist, "Money Trees (feat. Jay Rock)")
+    assert tg.related_song(query, artist, "Money Trees (feat. Jay Rock)")
+    redis = FakeRedis(decode_responses=True)
+    session, limiter, music = AsyncMock(), AsyncMock(), AsyncMock()
+    music.search.return_value = [SimpleNamespace(performer=artist, title="Money Trees")]
+    args = session, limiter, redis, music, query, User(42)
+    base = source()
+    rows = [
+        base.model_copy(update={"performer": artist, "title": f"Song {i}", "document_id": i})
+        for i in range(1, 51)
+    ]
+    local = base.model_copy(update={"performer": artist, "title": "Money Trees"})
+    duplicate = rows[0].model_copy(update={"title": "Another caption"})
+    lookup = AsyncMock(side_effect=[[local, *rows[:9], duplicate], rows])
+    monkeypatch.setattr(tg.live, "search", lookup)
+    for count in (9, 29, 49):
+        hits = await api.search(*args, limit=count, more=count > 9)
+        assert [hit.title for hit in hits] == [row.title for row in rows[:count]]
+        assert lookup.await_count == (1 if count == 9 else 2)
+    assert lookup.await_args.kwargs == {
+        "expanded": True, "resume": True, "artist": artist,
+    }
+    await redis.aclose()
+
+
+async def test_artist_channel_search_uses_audio_tags_without_a_caption():
+    from app.domain.music.search import artist_hint
+
+    ch, msg = sample()
+    ch.username = "kendricklamarmusics"
+    msg.file.performer = "Kendrick Lamar"
+    msg.file.title = "N95"
+    assert not artist_hint("Kendrick", ["Kendrick Lamar", "Kendrick Other"])
+    artist = artist_hint("Kendrick", ["Kendrick Lamar"])
+    assert artist == "Kendrick Lamar"
+
+    class Client:
+        async def __call__(self, request):
+            if hasattr(request, "broadcasts_only"):
+                return SimpleNamespace(chats=[], messages=[])
+            if request.q == ch.username[:-1]:
+                return SimpleNamespace(chats=[ch], results=[SimpleNamespace(channel_id=ch.id)])
+            return SimpleNamespace(chats=[], results=[])
+
+        async def get_entity(self, handle):
+            raise ValueError("missing")
+
+        async def iter_messages(self, peer, **kwargs):
+            assert kwargs["search"] == ""
+            yield msg
+
+    search = tg.LiveSearch()
+    search.client = Client()
+    assert [row.title for row in await search.find("Kendrick", artist=artist)] == ["N95"]

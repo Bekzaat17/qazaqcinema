@@ -1,5 +1,4 @@
 """Короткоживущие результаты поиска. В запросе добавления клиент передаёт только ID."""
-import hashlib
 import logging
 import secrets
 from datetime import UTC, datetime
@@ -8,7 +7,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,8 +21,9 @@ from app.application.services.music_catalog_service import IngestOutcome, MusicC
 from app.application.services.music_library_service import MusicLibraryService
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
-from app.domain.music.search import exact_song, fold
+from app.domain.music.search import artist_hint, exact_song, fold
 from app.domain.music.track import track_key
+from app.infrastructure.cache.music_search import SearchPage
 from app.infrastructure.telegram.live_music import (
     Source,
     TransferError,
@@ -33,7 +33,6 @@ from app.infrastructure.telegram.live_music import (
 )
 
 router = APIRouter(prefix="/api/music/external", tags=["music"], route_class=DishkaRoute)
-_rows = TypeAdapter(list[Source])
 
 
 class Hit(BaseModel):
@@ -49,7 +48,9 @@ async def search(
     session: FromDishka[AsyncSession], limiter: FromDishka[RateLimiter],
     redis: FromDishka[Redis], music: FromDishka[MusicCatalogService],
     q: str = Query(min_length=3, max_length=120), user: User = Depends(get_current_user),
+    limit: int = 10, more: bool = False,
 ) -> list[Hit]:
+    limit = max(1, min(limit, 50))
     query = " ".join(q.split())
     if len(fold(query)) < 3:
         return []
@@ -60,23 +61,22 @@ async def search(
         return []
     await session.commit()
     local_keys = {track_key(t.performer, t.title) for t in local}
-    key = "qm:query:v3:" + hashlib.sha256(query.casefold().encode()).hexdigest()
-    cached = await redis.get(key)
-    if cached:
-        rows = _rows.validate_json(cached)
-    else:
+    page = await SearchPage.load(redis, query)
+    if page is None or page.needs_more(local_keys, limit, more):
         if not await limiter.hit("source_live:global", 20, 60):
             raise HTTPException(429, "search_busy")
-        result = await live.search(query)
-        if result is None:
+        rows = await live.search(
+            query, expanded=more, resume=page is not None,
+            artist=artist_hint(query, [track.performer for track in local]),
+        )
+        if rows is None:
             raise HTTPException(503, "search_unavailable")
-        rows = result
-        await redis.set(key, _rows.dump_json(rows), ex=120)
+        page = SearchPage.merge(page, rows, more)
+        await page.store(redis, query)
+
     hits = []
     async with redis.pipeline(transaction=False) as pipe:
-        for source in rows:
-            if source.key in local_keys:
-                continue
+        for source in page.visible(local_keys)[:limit]:
             uid = secrets.token_hex(16)
             pipe.set(f"qm:hit:{user.telegram_id}:{uid}", source.model_dump_json(), ex=600)
             hits.append(Hit(id=uid, **source.model_dump()))
