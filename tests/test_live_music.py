@@ -372,13 +372,13 @@ def test_rotating_channels():
     assert tg.fallback_handles("Мияги Minor")[0] == "miyagi_black"
     channels = (*tg.KZ_CHANNELS, *tg.OTHER_CHANNELS, *tg.FOCUSED_CHANNELS)
     handles = {handle.lower() for handle in channels}
-    assert len(channels) == len(handles) == 65
+    assert len(channels) == len(handles) == 66
     for artist, group in tg.ARTIST_CHANNELS:
         assert set(group) <= handles
         assert tg.fallback_handles(artist)[0] == group[0]
     for query in ("Жол", "Қаракесек", "Miyagi", "Arctic Monkeys"):
         selection = tg.fallback_handles(query)
-        assert set(selection) == handles and len(selection) == 65
+        assert set(selection) == handles and len(selection) == 66
     assert tg.fallback_handles("Жол") != tg.fallback_handles("Алматы")
 
 
@@ -803,3 +803,70 @@ async def test_global_budget_only_applies_to_cache_misses(monkeypatch):
     assert "Retry-After" in error.value.headers
     lookup.assert_not_awaited()
     await redis.aclose()
+
+
+async def test_legacy_mp3_search_and_archive_agree_on_channel_credit():
+    ch, msg = sample()
+    ch.username = "hit_kz"
+    msg.audio.mime_type = "audio/mpeg3"
+    msg.file.name = "Абай_Кунанбаев_Ауру_жүрек_соғады_жәй.mp3"
+    msg.file.performer = "Телеграм: @hit_kz"
+    msg.file.title = "Абай Кунанбаев - Ауру жүрек соғады жәй"
+    row = tg.candidate(ch, msg, "Ауру")
+    assert row and (row.performer, row.title) == ("Абай Кунанбаев", "Ауру жүрек соғады жәй")
+    assert not tg.exact_song("Ауру", row.performer, row.title)
+    assert tg.candidate(ch, msg, "Қайрат Нұртас Ауру") is None
+    bot = make_bot()
+    audio = bot.forward_message.return_value.audio
+    audio.title, audio.performer = msg.file.title, msg.file.performer
+    audio.file_name, audio.mime_type = msg.file.name, msg.audio.mime_type
+    assert await tg.import_post(bot, -1004444, row)
+    audio.file_name = msg.file.name = "wrong.exe"
+    assert tg.candidate(ch, msg, "Ауру") is None
+    assert await tg.import_post(bot, -1004444, row) is None
+    bot.delete_message.assert_awaited_once()
+
+
+async def test_short_query_tries_other_spelling_within_same_channel_budget():
+    calls, scans = [], []
+
+    class Client:
+        async def __call__(self, request):
+            calls.append(request.q)
+            return SimpleNamespace(chats=[], messages=[], results=[])
+
+        async def get_entity(self, handle):
+            ch, _ = sample()
+            ch.username = handle
+            return ch
+
+        async def iter_messages(self, peer, **kwargs):
+            needle = kwargs["search"]
+            scans.append((peer.username, needle))
+            if peer.username == "livemusickz" and needle == "auru":
+                _, msg = sample()
+                msg.file.title = "A-U-R-U"
+                msg.file.performer = "QONYRATBAY FAM"
+                yield msg
+
+    worker = tg.LiveSearch()
+    worker.client = Client()
+    assert not await worker.find("Ауру")
+    assert calls[:2] == ["Ауру", "auru"] and len(calls) <= 3
+    assert ("hit_kz", "Ауру") in scans and len(scans) <= 16
+    first = set(scans)
+    scans.clear()
+    rows = await worker.find("Ауру", resume=True, expanded=True)
+    assert not first.intersection(scans) and len(scans) <= 16
+    assert [row.title for row in rows] == ["A-U-R-U"]
+    scans.clear()
+    await worker.find("A-U-R-U")
+    assert scans and all(needle == "auru" for _, needle in scans)
+
+
+@pytest.mark.parametrize(("query", "expected"), [
+    ("Ауру", "auru"), ("Жол", "zhol"), ("A-U-R-U", "auru"),
+    ("N95", None), ("А", None), ("Сені сүйем", None), ("Shape of You", None),
+])
+def test_short_spelling_is_bounded(query, expected):
+    assert tg.short_title_variant(query) == expected

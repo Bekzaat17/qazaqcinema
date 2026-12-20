@@ -20,8 +20,14 @@ from aiogram.exceptions import (
 from aiogram.types import Message
 from pydantic import BaseModel
 
-from app.domain.music.discovery import AUDIO_MIMES, alternate_query
-from app.domain.music.search import exact_song, match_text, related_song, specific_song
+from app.domain.music.discovery import alternate_query, supported_audio
+from app.domain.music.search import (
+    exact_song,
+    match_text,
+    related_song,
+    short_title_variant,
+    specific_song,
+)
 from app.domain.music.track import UNKNOWN_PERFORMER, UNTITLED, AudioUpload, track_key, track_name
 
 SESSION = Path("/var/lib/qzsearch/session.json")
@@ -32,7 +38,7 @@ KZ_CHANNELS = (
     "livemusickz", "livemusickz2", "kazaksha_muzykalar_ander8", "kazamusic2026", "anderqm",
     "elita_music_kz", "kzmp3_kz", "muzikalar_kazaksha", "aidosik_music", "kazakhmusickz",
     "nkkzcar", "kazakhhhhhh011", "musik_kz17", "kz_auen", "qazaqsh", "baqyt_qushagynda",
-    "vipkazakhi_017",
+    "vipkazakhi_017", "hit_kz",
 )
 OTHER_CHANNELS = (
     "muzzz_love", "top_muzyaka", "muzukarussia", "livemusicrus", "muzykatg", "oldrussianraps",
@@ -108,7 +114,7 @@ def fallback_handles(query: str) -> list[str]:
     # Сохраняем места для крупных музыкальных каналов нужного алфавита.
     anchors = (
         ["popularity_english_songs", "kendricklamarmusics", "english_songs0"]
-        if query.isascii() else ["kayratnur", "kazakhmusickz", "kairatnurtasmyz"]
+        if query.isascii() else ["hit_kz", "kazakhmusickz", "kayratnur", "kairatnurtasmyz"]
     )
     return list(dict.fromkeys(preferred + anchors + pool[:4] + rotated + list(FOCUSED_CHANNELS)))
 
@@ -133,7 +139,8 @@ def candidate(ch: Any, msg: Any, query: str) -> Source | None:
         public_channel(ch)
         and getattr(msg.peer_id, "channel_id", None) == ch.id
         and msg.audio and not msg.noforwards
-        and msg.audio.mime_type in AUDIO_MIMES and 0 < msg.audio.size <= 50_000_000
+        and supported_audio(msg.audio.mime_type, getattr(msg.file, "name", None))
+        and 0 < msg.audio.size <= 50_000_000
         and 10 <= (msg.file.duration or 0) <= 3600
     ):
         return None
@@ -258,7 +265,8 @@ class LiveSearch:
 
         # Второй вариант занимает место одного поиска каналов. Суммарно не
         # больше трёх запросов до обхода и 45 сообщений общего поиска.
-        alternate = alternate_query(query)
+        short = short_title_variant(query)
+        alternate = alternate_query(query) or (short if not artist else None)
         variants = [(query, 30), (alternate, 15)] if alternate else [(query, 45)]
         # Результаты общего поиска уже сохранены в кеше первой страницы.
         for text, limit in ([] if resume else variants):
@@ -288,6 +296,9 @@ class LiveSearch:
 
         parts = re.findall(r"[^\W_]+", query)
         term = max(parts, key=len, default=query)
+        if short and len(term) == 1:
+            parts = [short]
+            term = short
         # В канале исполнителя ищем по названию песни, а не по имени исполнителя.
         artists = artist_channels(artist or query)
         artist_words = {word for artist in artists for word in artist.split()}
@@ -300,6 +311,8 @@ class LiveSearch:
         handle = "".join(re.findall(r"[a-z0-9]+", artist.casefold()))
         if len(handle) >= 4:
             phrases = (handle + "music", handle)
+        if alternate and not resume:
+            phrases = phrases[:1]
         for phrase in dict.fromkeys(phrases):
             if len(channels) >= 6 or time.monotonic() >= deadline:
                 break
@@ -335,7 +348,7 @@ class LiveSearch:
         for handle in fallback_handles(query):
             channels.setdefault(handle.lower(), handle)
 
-        async def scan(peer: Any) -> list[Source]:
+        async def scan(peer: Any, spelling: str | None) -> list[Source]:
             try:
                 ch = peer
                 if isinstance(peer, str):
@@ -349,7 +362,7 @@ class LiveSearch:
                     return []
                 rows = []
                 username = ch.username.lower()
-                needle = title_term if username in preferred else term
+                needle = spelling or (title_term if username in preferred else term)
                 if by_artist and username in focused:
                     # В тематических каналах имя часто есть только в тегах аудио.
                     needle = ""
@@ -372,9 +385,17 @@ class LiveSearch:
             if len(self.scanned) >= 80:
                 self.scanned.pop(next(iter(self.scanned)))
             self.scanned[query_id] = visited
-        peers_to_scan = [name for name in channels if name not in visited][:CHANNEL_LIMIT]
+        # На расширенной странице пробуем другую запись в крупных каналах.
+        # Это замена части обхода, бюджет остаётся прежним.
+        scans: list[tuple[str, str | None]] = []
+        if resume and short and short != term and not by_artist:
+            for name in KZ_CHANNELS[:4]:
+                if name in visited and (name + ":alt") not in visited:
+                    scans.append((name, short))
+        scans.extend((name, None) for name in channels if name not in visited)
+        scans = scans[:CHANNEL_LIMIT]
         # Две операции за раз, по истечении бюджета возвращаем уже найденное.
-        for i in range(0, len(peers_to_scan), 2):
+        for i in range(0, len(scans), 2):
             if complete() or time.monotonic() >= deadline:
                 break
             if not expanded and i >= 4 and any(
@@ -385,20 +406,20 @@ class LiveSearch:
             try:
                 async with asyncio.timeout_at(deadline):
                     batches = await asyncio.gather(
-                        *(scan(channels[name]) for name in peers_to_scan[i:i+2]),
+                        *(scan(channels[name], spelling) for name, spelling in scans[i:i+2]),
                         return_exceptions=True,
                     )
             except TimeoutError:
                 if not hits:
                     raise
                 break
-            for name, batch in zip(peers_to_scan[i:i+2], batches, strict=True):
+            for (name, spelling), batch in zip(scans[i:i+2], batches, strict=True):
                 if isinstance(batch, FloodWaitError):
                     self.retry_at = max(self.retry_at, time.monotonic() + batch.seconds)
                 elif isinstance(batch, BaseException):
                     raise batch
                 else:
-                    visited.add(name)
+                    visited.add(name if not spelling else name + ":alt")
                     for row in batch:
                         hits.setdefault(row.key, row)
             if time.monotonic() < self.retry_at:
@@ -516,7 +537,8 @@ async def import_post(bot: Bot, archive: int, row: Source) -> tuple[AudioUpload,
             return None
         post = copied
     audio = post.audio
-    if (audio and audio.mime_type in AUDIO_MIMES and not post.has_protected_content
+    if (audio and supported_audio(audio.mime_type, audio.file_name)
+            and not post.has_protected_content
             and audio.file_size == row.size and audio.duration == row.duration_sec):
         upload = AudioUpload(
             audio.file_id, audio.file_unique_id, audio.duration, audio.title, audio.performer,

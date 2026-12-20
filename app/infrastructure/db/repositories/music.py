@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.application.ports.music import MusicRequest, PlaylistAddOutcome, TrackStats
 from app.domain.analytics.events import EventKind
 from app.domain.music.playlist import Playlist
-from app.domain.music.search import fold, words
+from app.domain.music.search import fold, spelling_variant, words
 from app.domain.music.track import DUPLICATE_SECONDS, Track, track_key
 from app.infrastructure.db.models import UserEventModel
 from app.infrastructure.db.music_models import (
@@ -145,6 +145,8 @@ class PgTrackRepository:
         """
         terms = words(key) or [key]
         all_words = and_(*(TrackModel.search_key.contains(term) for term in terms))
+        if variant := spelling_variant(key):
+            all_words = or_(all_words, TrackModel.search_key.contains(variant))
         fuzzy = func.word_similarity(key, TrackModel.search_key)
         stmt = (
             select(TrackModel)

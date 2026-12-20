@@ -49,6 +49,25 @@ def fold(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", latin).split())
 
 
+def spelling_variant(key: str) -> str | None:
+    """Две записи короткого названия в ключах каталога, например auru и a u r u."""
+    if re.fullmatch(r"[a-z0-9]{3,8}", key):
+        return " ".join(key)
+    if re.fullmatch(r"[a-z0-9](?: [a-z0-9]){2,7}", key):
+        return key.replace(" ", "")
+    return None
+
+
+def short_title_variant(query: str) -> str | None:
+    """Дополнительный буквальный запрос к Telegram. Не меняет ключи каталога."""
+    if re.fullmatch(r"[а-яёәғқңөұүһі]{3,8}", query.casefold()):
+        latin = "".join(_CYRILLIC[ch] for ch in query.casefold())
+        return latin if len(latin) >= 3 else None
+    if re.fullmatch(r"[a-z0-9](?:[ .–—-]+[a-z0-9]){2,7}", query.casefold()):
+        return "".join(re.findall("[a-z0-9]", query.casefold()))
+    return None
+
+
 def words(key: str, min_len: int = 2) -> list[str]:
     """Слова ключа, достаточно длинные, чтобы искать их по отдельности (любой порядок)."""
     return [word for word in key.split() if len(word) >= min_len]

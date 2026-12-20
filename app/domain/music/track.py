@@ -39,6 +39,7 @@ _JUNK = (
 _EXTENSION = re.compile(r"\.(?:mp3|m4a|aac|ogg|oga|opus|flac|wav|wma)$", re.IGNORECASE)
 _TRACK_NUMBER = re.compile(r"^\s*\d{1,3}\s*[.)\-_]\s*")
 _SEPARATOR = re.compile(r"\s+[-–—]\s+")
+_CHANNEL_CREDIT = re.compile(r"(?i)\s*(?:(?:телеграм|telegram|tg)\s*:?\s*)?@[a-z0-9_]{3,}\s*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +116,8 @@ def track_name(upload: AudioUpload) -> TrackName:
     """
     title = _clean(upload.title, TITLE_MAX)
     performer = _clean(upload.performer, PERFORMER_MAX)
+    if _CHANNEL_CREDIT.fullmatch(upload.performer or ""):
+        performer = ""
     # Бывает единственный тег title = «Artist — Song» при пустом performer.
     if title and not performer:
         pair = _SEPARATOR.split(title, maxsplit=1)

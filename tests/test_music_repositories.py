@@ -277,3 +277,12 @@ async def test_catalog_counts_skip_hidden_tracks_and_page_performers(
     assert await tracks.count_performers() == 2
     assert await tracks.performers(1) == [("Ақ", 2)]
     assert await tracks.performers(1, 1) == [("Бал", 1)]
+
+
+async def test_search_short_title_with_or_without_separators(session: AsyncSession) -> None:
+    tracks = PgTrackRepository(session)
+    await tracks.add(_track("letters", title="A-U-R-U", performer="QONYRATBAY FAM"))
+    await tracks.add(_track("word", title="Ауру", performer="Artist"))
+    for query in ("Ауру", "Auru", "A-U-R-U"):
+        rows = await tracks.search(fold(query), 10)
+        assert {row.title for row in rows} == {"Ауру", "A-U-R-U"}

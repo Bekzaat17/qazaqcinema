@@ -41,3 +41,11 @@ def alternate_query(query: str) -> str | None:
     if len(parts) == 2 and len(parts[1]) >= 3:
         return parts[1]
     return None
+
+
+def supported_audio(mime: str | None, filename: str | None) -> bool:
+    # Некоторые старые загрузки MP3 в Telegram помечены нестандартным MIME.
+    return mime in AUDIO_MIMES or (
+        mime in {"audio/mpeg3", "audio/mp3", "audio/x-mpeg-3"}
+        and (filename or "").casefold().endswith(".mp3")
+    )
