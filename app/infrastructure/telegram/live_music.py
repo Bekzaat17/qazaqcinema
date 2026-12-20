@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import re
 import time
 from itertools import zip_longest
@@ -162,6 +163,7 @@ class LiveSearch:
         self.lock = asyncio.Lock()
         self.retry_at = 0.0
         self.peers: dict[str, tuple[float, Any]] = {}
+        self.discovery: dict[str, tuple[float, list[Any]]] = {}
         self.scanned: dict[str, set[str]] = {}
 
     async def close(self) -> None:
@@ -170,6 +172,7 @@ class LiveSearch:
             self.client = None
             self.peers.clear()
             self.scanned.clear()
+            self.discovery.clear()
 
     async def connect(self) -> None:
         from telethon import TelegramClient
@@ -185,37 +188,58 @@ class LiveSearch:
         if not self.client.is_connected():
             await self.client.connect()
 
+    @property
+    def retry_after(self) -> int:
+        return max(0, math.ceil(self.retry_at - time.monotonic()))
+
+    async def discover(self, phrase: str) -> list[Any]:
+        from telethon.tl.functions.contacts import SearchRequest
+
+        key = hashlib.sha256(phrase.casefold().encode()).hexdigest()
+        now = time.monotonic()
+        cached = self.discovery.get(key)
+        if cached and cached[0] > now:
+            return cached[1]
+        result = await self.client(SearchRequest(q=phrase, limit=20))
+        ids = {getattr(peer, "channel_id", None) for peer in result.results}
+        channels = [ch for ch in result.chats if ch.id in ids and public_channel(ch)][:6]
+        if key not in self.discovery and len(self.discovery) >= 64:
+            self.discovery.pop(next(iter(self.discovery)))
+        self.discovery[key] = (now + (900 if channels else 120), channels)
+        return channels
+
     async def search(
         self, query: str, *, expanded: bool = False, resume: bool = False, artist: str = "",
     ) -> list[Source] | None:
-        if self.lock.locked() or time.monotonic() < self.retry_at:
+        if self.retry_after:
             return None
         if not await asyncio.to_thread(SESSION.is_file):
             return None
         from telethon.errors import FloodWaitError
 
-        if self.lock.locked():
-            return None
-        async with self.lock:
-            try:
-                async with asyncio.timeout(12):
+        try:
+            async with asyncio.timeout(12), self.lock:
+                if self.retry_after:
+                    return None
+                try:
                     await self.connect()
                     return await self.find(
                         query, expanded=expanded, resume=resume, artist=artist,
                     )
-            except FloodWaitError as exc:
-                self.retry_at = time.monotonic() + exc.seconds
-                LOG.warning("Telegram приостановил поиск на %d с", exc.seconds)
-            except Exception as exc:
-                LOG.warning("Поиск музыки недоступен (%s)", type(exc).__name__)
-                self.retry_at = max(self.retry_at, time.monotonic() + 5)
-            return None
+                except FloodWaitError as exc:
+                    self.retry_at = time.monotonic() + exc.seconds
+                    LOG.warning("Telegram приостановил поиск на %d с", exc.seconds)
+        except TimeoutError:
+            LOG.warning("Истёк срок ожидания поиска Telegram")
+        except Exception as exc:
+            LOG.warning("Поиск музыки недоступен (%s)", type(exc).__name__)
+            self.retry_at = max(self.retry_at, time.monotonic() + 5)
+        return None
 
     async def find(
         self, query: str, *, expanded: bool = False, resume: bool = False, artist: str = "",
     ) -> list[Source]:
         from telethon.errors import FloodWaitError, RPCError
-        from telethon.tl.functions.contacts import SearchRequest
         from telethon.tl.functions.messages import SearchGlobalRequest
         from telethon.tl.types import InputMessagesFilterMusic, InputPeerEmpty
 
@@ -251,8 +275,11 @@ class LiveSearch:
                     ch = peers.get(getattr(msg.peer_id, "channel_id", None))
                     if row := candidate(ch, msg, query):
                         hits.setdefault(row.key, row)
-            except FloodWaitError:
-                raise
+            except FloodWaitError as exc:
+                if not hits:
+                    raise
+                self.retry_at = time.monotonic() + exc.seconds
+                return ranked()
             except RPCError:
                 LOG.info("Общий поиск недоступен, пробуем публичные каналы")
                 break
@@ -277,15 +304,15 @@ class LiveSearch:
             if len(channels) >= 6 or time.monotonic() >= deadline:
                 break
             try:
-                result = await self.client(SearchRequest(q=phrase, limit=20))
-                ids = {getattr(peer, "channel_id", None) for peer in result.results}
-                for ch in result.chats:
-                    if ch.id in ids and public_channel(ch):
-                        channels[ch.username.lower()] = ch
-                        if len(channels) == 6:
-                            break
-            except FloodWaitError:
-                raise
+                for ch in await self.discover(phrase):
+                    channels[ch.username.lower()] = ch
+                    if len(channels) == 6:
+                        break
+            except FloodWaitError as exc:
+                if not hits:
+                    raise
+                self.retry_at = time.monotonic() + exc.seconds
+                return ranked()
             except RPCError:
                 continue
 
@@ -340,7 +367,7 @@ class LiveSearch:
 
         # Не повторяем один и тот же обход при нажатии «Тағы көрсету».
         query_id = hashlib.sha256(query.casefold().encode()).hexdigest()
-        visited = self.scanned.pop(query_id, set()) if resume else set()
+        visited = self.scanned.get(query_id, set()) if resume else set()
         if not expanded:
             if len(self.scanned) >= 80:
                 self.scanned.pop(next(iter(self.scanned)))
@@ -361,21 +388,25 @@ class LiveSearch:
                         *(scan(channels[name]) for name in peers_to_scan[i:i+2]),
                         return_exceptions=True,
                     )
-                    visited.update(peers_to_scan[i:i+2])
             except TimeoutError:
+                if not hits:
+                    raise
                 break
-            for batch in batches:
+            for name, batch in zip(peers_to_scan[i:i+2], batches, strict=True):
                 if isinstance(batch, FloodWaitError):
                     self.retry_at = max(self.retry_at, time.monotonic() + batch.seconds)
                 elif isinstance(batch, BaseException):
                     raise batch
                 else:
+                    visited.add(name)
                     for row in batch:
                         hits.setdefault(row.key, row)
             if time.monotonic() < self.retry_at:
                 if not hits:
                     raise RuntimeError("Telegram cooldown")
                 break
+        if not hits and time.monotonic() >= deadline:
+            raise TimeoutError
         return ranked()
 
     async def archive_channel(self, archive: int) -> Any:

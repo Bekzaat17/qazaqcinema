@@ -3,7 +3,7 @@ import { ApiError } from "../../lib/api";
 import { Download, Heart, Loader2, SearchX } from "../../ui-kit/adapters/icons";
 import { musicApi, type SongHit, type Track } from "../api";
 import { duration } from "../format";
-import { FIRST_PAGE, mergeHits, PAGE_STEP, searchPage } from "../searchPages";
+import { FIRST_PAGE, mergeHits, PAGE_STEP, retryPlan, searchPage } from "../searchPages";
 import { useLibrary } from "../useLibrary";
 import Cover from "./Cover";
 import TrackList from "./TrackList";
@@ -28,29 +28,48 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
   const [saved, setSaved] = useState<Record<string, Track>>({});
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
+  const [pause, setPause] = useState<"waiting" | "retry" | null>(null);
   const [retry, setRetry] = useState(0);
   const library = useLibrary();
 
   useEffect(() => {
     if (!needed) return;
     const abort = new AbortController();
+    setPause(null);
     setLoading(true);
     setError("");
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function load(repeated: boolean) {
+      setPause(null);
+      setLoading(true);
       musicApi.external(query, abort.signal, needed, limit > FIRST_PAGE).then(
-        (items) => {
+        (result) => {
+          const { items, retry_after } = Array.isArray(result)
+            ? { items: result, retry_after: 0 } : result;
           if (abort.signal.aborted) return;
           setHits(prev => mergeHits(prev, items, needed));
-          setExhausted(limit > FIRST_PAGE && items.length < needed);
+          const plan = retryPlan(retry_after, repeated);
+          setExhausted(!retry_after && limit > FIRST_PAGE && items.length < needed);
+          if (plan) {
+            setPause("waiting");
+            timer = setTimeout(() => {
+              if (abort.signal.aborted) return;
+              if (plan.automatic && !document.hidden) load(true);
+              else setPause("retry");
+            }, plan.delayMs);
+          }
           setLoading(false);
         },
-        () => {
+        (e) => {
           if (abort.signal.aborted) return;
-          setError("Іздеу уақытша қолжетімсіз.");
+          setError(e instanceof ApiError && e.status === 429
+            ? "Іздеу лимитіне жеттіңіз. Бір минуттан кейін қайталаңыз."
+            : "Іздеу уақытша қолжетімсіз.");
           setLoading(false);
         },
       );
-    }, limit === FIRST_PAGE ? 250 : 0);
+    }
+    timer = setTimeout(() => load(false), limit === FIRST_PAGE ? 250 : 0);
     return () => { clearTimeout(timer); abort.abort(); };
   }, [query, retry, needed, limit]);
 
@@ -109,15 +128,18 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
     {loading && <div role="status" className="flex justify-center gap-2 py-5 text-muted">
       <Loader2 className="ui-spinner" /> Ән іздеп жатырмыз…
     </div>}
-    {!loading && !error && more && <button disabled={!!pending || busy}
-      onClick={() => setLimit(n => n + PAGE_STEP)}
+    {pause === "waiting" && <p role="status" className="p-3 text-center text-sm text-muted">
+      Іздеуге уақытша шектеу қойылды. Сәл күте тұрыңыз.
+    </p>}
+    {!loading && pause !== "waiting" && !error && (more || pause) && <button disabled={!!pending || busy}
+      onClick={() => pause ? setRetry(n => n + 1) : setLimit(n => n + PAGE_STEP)}
       className="mt-3 w-full rounded-2xl bg-elevated px-4 py-3 text-sm font-semibold text-music">
-      {hits.length || local.length ? "Тағы көрсету" : "Тағы іздеу"}
+      {pause ? "Қайталау" : hits.length || local.length ? "Тағы көрсету" : "Тағы іздеу"}
     </button>}
     {error ? <div role="alert" className="p-4 text-center text-sm text-muted">
       {error} <button className="font-semibold text-music" disabled={!!pending}
         onClick={() => setRetry((n) => n + 1)}>Қайталау</button>
-    </div> : !loading && !hits.length && !local.length && <div className="p-5 text-center text-muted">
+    </div> : !loading && !pause && !hits.length && !local.length && <div className="p-5 text-center text-muted">
       <SearchX className="mx-auto mb-3" /> «{query}» әзірге жоқ
     </div>}
     {external && !loading && <button onClick={() => onRequest(query)} className="mt-3 w-full rounded-2xl bg-elevated px-4 py-3 text-sm font-semibold text-text">

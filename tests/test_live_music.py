@@ -599,3 +599,207 @@ async def test_title_keeps_searching_after_exact_global_match():
     worker.client = Client()
     rows = await worker.find("Ауру")
     assert {r.performer for r in rows} == {"Қайрат Нұртас", "Another Artist"}
+
+
+async def test_simultaneous_searches_share_work_not_tokens(monkeypatch):
+    import asyncio
+
+    from app.infrastructure.cache.music_queue import SearchQueue
+
+    monkeypatch.setattr(api, "search_queue", SearchQueue())
+    redis = FakeRedis(decode_responses=True)
+    music, limiter = AsyncMock(), AsyncMock()
+    music.search.return_value = []
+
+    async def lookup(*args, **kwargs):
+        await asyncio.sleep(0.02)
+        return [source()]
+
+    search = AsyncMock(side_effect=lookup)
+    monkeypatch.setattr(api.live, "search", search)
+    results = await asyncio.gather(*(
+        api.search(AsyncMock(), limiter, redis, music, "Cold" if i % 2 else " cold ", User(i))
+        for i in range(1, 61)
+    ))
+    search.assert_awaited_once()
+    assert sum(c.args[0] == "source_live:global" for c in limiter.hit.await_args_list) == 1
+    assert len({rows[0].id for rows in results}) == 60
+    assert await redis.exists(f"qm:hit:1:{results[0][0].id}")
+    assert not await redis.exists(f"qm:hit:2:{results[0][0].id}")
+    await redis.aclose()
+
+
+async def test_bounded_fifo_and_cancelled_subscriber():
+    import asyncio
+
+    from app.infrastructure.cache.music_queue import SearchQueue
+    from app.infrastructure.cache.music_search import SearchPage
+
+    queue = SearchQueue(capacity=3, max_clients=4)
+    release = asyncio.Event()
+    order = []
+    page = SearchPage(expanded=False, rows=[source()])
+
+    async def fetch(name):
+        order.append(name)
+        await release.wait()
+        return page
+
+    def start(name):
+        return asyncio.create_task(queue.run(name, False, lambda: fetch(name)))
+
+    active, second, third = start("one"), start("two"), start("three")
+    await asyncio.sleep(0)
+    assert await start("overflow") is None
+    subscriber = start("one")
+    await asyncio.sleep(0)
+    assert await start("two") is None
+    subscriber.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await subscriber
+    assert order == ["one"]
+    release.set()
+    assert await asyncio.gather(active, second, third) == [page] * 3
+    assert order == ["one", "two", "three"]
+    assert await start("four") == page
+
+
+async def test_search_wait_deadline_and_cancelled_leader():
+    import asyncio
+
+    from app.infrastructure.cache.music_queue import SearchQueue
+
+    queue = SearchQueue(wait=0.01)
+    entered = asyncio.Event()
+
+    async def hold():
+        entered.set()
+        await asyncio.Event().wait()
+
+    first = asyncio.create_task(queue.run("one", False, hold))
+    await entered.wait()
+    shared = asyncio.create_task(queue.run("one", False, hold))
+    blocked = AsyncMock()
+    assert await queue.run("two", False, blocked) is None
+    blocked.assert_not_awaited()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await shared is None
+    await queue.run("two", False, blocked)
+    blocked.assert_awaited_once()
+
+
+async def test_cooldown_serves_stale_without_caching_outage(monkeypatch):
+    import time
+
+    from app.infrastructure.cache.music_search import SearchPage
+
+    redis = FakeRedis(decode_responses=True)
+    music = AsyncMock()
+    music.search.return_value = []
+    args = AsyncMock(), AsyncMock(), redis, music
+    stale = SearchPage(expanded=False, rows=[source()], refreshed=time.time() - 1900)
+    await stale.store(redis, "old")
+    lookup = AsyncMock(return_value=[])
+    monkeypatch.setattr(api.live, "search", lookup)
+    monkeypatch.setattr(api.live, "retry_at", time.monotonic() + 45)
+    result = await api.search(*args, "old", User(42), more=True, status=True)
+    assert result.items[0].title == "Ауру" and 0 < result.retry_after <= 45
+    empty = await api.search(*args, "cold", User(43), status=True)
+    assert empty.retry_after and not empty.items
+    assert not await SearchPage.load(redis, "cold")
+    assert await SearchPage.load(redis, "old") == stale
+    lookup.assert_not_awaited()
+    monkeypatch.setattr(api.live, "retry_at", 0)
+    assert not await api.search(*args, "cold", User(43))
+    assert not await api.search(*args, "cold", User(44))
+    lookup.assert_awaited_once()
+    await redis.aclose()
+
+
+async def test_temporary_failure_does_not_finish_expanded_page(monkeypatch):
+    redis = FakeRedis(decode_responses=True)
+    music = AsyncMock()
+    music.search.return_value = []
+    args = AsyncMock(), AsyncMock(), redis, music, "Other", User(42)
+    extra = source().model_copy(update={"title": "Second", "document_id": 4321})
+    lookup = AsyncMock(side_effect=[[source()], None, [extra]])
+    monkeypatch.setattr(api.live, "search", lookup)
+    assert len(await api.search(*args)) == 1
+    partial = await api.search(*args, more=True, status=True)
+    assert partial.retry_after and len(partial.items) == 1
+    full = await api.search(*args, more=True, status=True)
+    assert not full.retry_after and len(full.items) == 2
+    assert len(await api.search(*args, more=True)) == 2
+    assert lookup.await_count == 3
+    await redis.aclose()
+
+
+async def test_channel_discovery_cached_per_phrase():
+    search = tg.LiveSearch()
+    ch, _ = sample()
+    search.client = AsyncMock(return_value=SimpleNamespace(
+        results=[SimpleNamespace(channel_id=ch.id)], chats=[ch],
+    ))
+    assert await search.discover("Artist") == [ch]
+    assert await search.discover("artist") == [ch]
+    search.client.assert_awaited_once()
+
+
+async def test_search_waits_for_transfer_and_rechecks_cooldown(monkeypatch):
+    import asyncio
+    import time
+    from pathlib import Path
+
+    worker = tg.LiveSearch()
+    monkeypatch.setattr(tg, "SESSION", Path(__file__))
+    worker.connect = AsyncMock()
+    worker.find = AsyncMock(return_value=[source()])
+    async with worker.lock:
+        waiting = asyncio.create_task(worker.search("cold"))
+        await asyncio.sleep(0.02)
+        assert not waiting.done()
+    assert await waiting == [source()]
+    async with worker.lock:
+        waiting = asyncio.create_task(worker.search("again"))
+        await asyncio.sleep(0.02)
+        worker.retry_at = time.monotonic() + 10
+    assert await waiting is None
+    worker.find.assert_awaited_once()
+
+
+async def test_flood_wait_after_global_hits_preserves_partial_results():
+    from telethon.errors import FloodWaitError
+
+    worker = tg.LiveSearch()
+    ch, msg = sample()
+    worker.client = AsyncMock(side_effect=[
+        SimpleNamespace(messages=[msg], chats=[ch]),
+        FloodWaitError(request=None, capture=35),
+    ])
+    rows = await worker.find("Ауру")
+    assert [row.title for row in rows] == ["Ауру"]
+    assert 0 < worker.retry_after <= 35
+
+
+async def test_global_budget_only_applies_to_cache_misses(monkeypatch):
+    redis = FakeRedis(decode_responses=True)
+    music = AsyncMock()
+    music.search.return_value = []
+    limiter = AsyncMock()
+    limiter.hit.side_effect = lambda key, *_: key != "source_live:global"
+    args = AsyncMock(), limiter, redis, music
+    lookup = AsyncMock()
+    monkeypatch.setattr(api.live, "search", lookup)
+    await api.SearchPage(expanded=True, rows=[source()]).store(redis, "cached")
+    assert len(await api.search(*args, "cached", User(1))) == 1
+    assert limiter.hit.await_count == 1
+    result = await api.search(*args, "uncached", User(2), status=True)
+    assert result.retry_after and not result.items
+    with pytest.raises(HTTPException) as error:
+        await api.search(*args, "uncached", User(3))
+    assert error.value.status_code == 429
+    assert "Retry-After" in error.value.headers
+    lookup.assert_not_awaited()
+    await redis.aclose()

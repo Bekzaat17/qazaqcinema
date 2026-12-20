@@ -5,7 +5,7 @@ import time
 from collections import OrderedDict
 from typing import Self
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.domain.music.search import match_text, song_parts
@@ -47,6 +47,7 @@ recent_titles = RecentTitles()
 
 
 class SearchPage(BaseModel):
+    refreshed: float = Field(default_factory=time.time)
     expanded: bool
     rows: list[Source]
 
@@ -56,7 +57,11 @@ class SearchPage(BaseModel):
         return cls.model_validate_json(cached) if cached else None
 
     async def store(self, redis: Redis, query: str) -> None:
-        await redis.set(_key(query), self.model_dump_json(), ex=600 if self.rows else 60)
+        await redis.set(_key(query), self.model_dump_json(), ex=7200 if self.rows else 90)
+
+    @property
+    def fresh(self) -> bool:
+        return time.time() - self.refreshed < (1800 if self.rows else 90)
 
     def visible(self, local: set[str]) -> list[Source]:
         return [row for row in self.rows if row.key not in local]

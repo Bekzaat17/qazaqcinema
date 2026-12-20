@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FIRST_PAGE, PAGE_STEP, searchPage, mergeHits } from "../src/music/searchPages.ts";
+import { FIRST_PAGE, PAGE_STEP, searchPage, mergeHits, retryPlan } from "../src/music/searchPages.ts";
 
 test("Порции по кнопке учитывают локальный трек в общем лимите", () => {
   const pages = [0, 1, 2].map(i => searchPage("Kendrick", [{}], FIRST_PAGE + PAGE_STEP * i, false));
@@ -30,4 +30,13 @@ test("Похожие названия не вытесняют результат
   const fallback = searchPage("Shape of You", [similar], 10, false);
   assert.deepEqual(fallback.suggestions, [similar]);
   assert.equal(fallback.needed, 10);
+});
+
+test("Повтор после паузы не опережает Telegram и не зацикливается", () => {
+  assert.equal(retryPlan(0, false), null);
+  const short = retryPlan(6, false);
+  assert.equal(short.automatic, true);
+  assert.ok(short.delayMs >= 6000 && short.delayMs < 7500);
+  assert.equal(retryPlan(6, true).automatic, false);
+  assert.equal(retryPlan(60, false).automatic, false);
 });

@@ -25,3 +25,12 @@ export function mergeHits(current: SongHit[], incoming: SongHit[], limit: number
   }
   return Array.from(rows.values()).slice(0, limit);
 }
+
+// Повторяем только короткую паузу и только один раз на действие слушателя.
+export function retryPlan(seconds: number, repeated: boolean) {
+  if (seconds <= 0) return null;
+  return {
+    automatic: !repeated && seconds <= 10,
+    delayMs: seconds * 1000 + Math.random() * 1500,
+  };
+}

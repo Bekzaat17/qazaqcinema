@@ -23,6 +23,7 @@ from app.config.settings import AppConfig
 from app.domain.entities.user import User
 from app.domain.music.search import artist_hint, fold, specific_song, title_match
 from app.domain.music.track import track_key
+from app.infrastructure.cache.music_queue import search_queue
 from app.infrastructure.cache.music_search import SearchPage, recent_titles
 from app.infrastructure.telegram.live_music import (
     Source,
@@ -43,45 +44,72 @@ class Hit(BaseModel):
     size: int
 
 
+class SearchResult(BaseModel):
+    items: list[Hit]
+    retry_after: int = 0
+
+
 @router.get("", dependencies=[Depends(rate_limit(90, 60, "source_search"))])
 async def search(
     session: FromDishka[AsyncSession], limiter: FromDishka[RateLimiter],
     redis: FromDishka[Redis], music: FromDishka[MusicCatalogService],
     q: str = Query(min_length=3, max_length=120), user: User = Depends(get_current_user),
-    limit: int = 10, more: bool = False,
-) -> list[Hit]:
+    limit: int = 10, more: bool = False, status: bool = False,
+) -> list[Hit] | SearchResult:
     limit = max(1, min(limit, 50))
     query = " ".join(q.split())
     if len(fold(query)) < 3:
-        return []
+        return SearchResult(items=[]) if status else []
     if not await limiter.hit(f"source_read:{user.telegram_id}", 15, 60):
-        raise HTTPException(429, "too_many_requests")
+        raise HTTPException(429, "too_many_requests", headers={"Retry-After": "60"})
     local = await music.search(query, 50, 0)
     if any(specific_song(query, t.performer, t.title) for t in local):
-        return []
+        return SearchResult(items=[]) if status else []
     await session.commit()
     local_keys = {track_key(t.performer, t.title) for t in local}
-    page = await SearchPage.load(redis, query)
-    resume = page is not None
+    cached = await SearchPage.load(redis, query)
+    page = cached if cached and cached.fresh else None
     recent = [row for row in recent_titles.matches(query) if row.key not in local_keys]
     if recent:
         page = SearchPage.merge(page, recent, bool(page and page.expanded))
-    if page is None or page.needs_more(local_keys, limit, more):
-        if not await limiter.hit("source_live:global", 20, 60):
-            raise HTTPException(429, "search_busy")
+
+    async def refresh() -> SearchPage | None:
+        # Пока ждали своей очереди, другая страница могла заполнить общий кеш.
+        current = await SearchPage.load(redis, query)
+        if current and current.fresh and not current.needs_more(local_keys, limit, more):
+            return current
+        if live.retry_after or not await limiter.hit("source_live:global", 20, 60):
+            return None
         artist = artist_hint(query, [track.performer for track in local])
         if not artist:
             artist = next((
                 t.performer for t in local if title_match(query, t.performer, t.title)
             ), "")
+        previous = current if current and current.fresh else None
+        if recent:
+            previous = SearchPage.merge(previous, recent, False)
         rows = await live.search(
-            query, expanded=more, resume=resume, artist=artist,
+            query, expanded=more, resume=bool(current and current.fresh), artist=artist,
         )
         if rows is None:
-            raise HTTPException(503, "search_unavailable")
+            return None
         recent_titles.remember(rows)
-        page = SearchPage.merge(page, rows, more)
-        await page.store(redis, query)
+        updated = SearchPage.merge(previous, rows, more and not live.retry_after)
+        await updated.store(redis, query)
+        return updated
+
+    retry_after = 0
+    if page is None or page.needs_more(local_keys, limit, more):
+        updated = await search_queue.run(query, more, refresh)
+        if updated is None:
+            page = page or cached
+            retry_after = live.retry_after or 6
+        else:
+            page = updated
+            if more and not updated.expanded:
+                retry_after = live.retry_after
+    if not page:
+        page = SearchPage(expanded=False, rows=[])
 
     hits = []
     async with redis.pipeline(transaction=False) as pipe:
@@ -90,6 +118,10 @@ async def search(
             pipe.set(f"qm:hit:{user.telegram_id}:{uid}", source.model_dump_json(), ex=600)
             hits.append(Hit(id=uid, **source.model_dump()))
         await pipe.execute()
+    if status:
+        return SearchResult(items=hits, retry_after=retry_after)
+    if retry_after and not hits:
+        raise HTTPException(429, "search_busy", headers={"Retry-After": str(retry_after)})
     return hits
 
 

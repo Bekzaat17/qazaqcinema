@@ -103,7 +103,10 @@ export const musicApi = {
     return request<Track[]>(`${BASE}/tracks?${query}`);
   },
   external: (query: string, signal: AbortSignal, limit: number, more: boolean) =>
-    request<SongHit[]>(`${BASE}/external?q=${encodeURIComponent(query)}&limit=${limit}&more=${more}`, { signal }),
+    request<SongHit[] | { items: SongHit[]; retry_after: number }>(
+      `${BASE}/external?q=${encodeURIComponent(query)}&limit=${limit}&more=${more}&status=true`,
+      { signal }, { timeoutMs: 20000 },
+    ),
   importSong: (id: string) =>
     request<Track>(`${BASE}/external/${id}/add`, { method: "POST" }, { timeoutMs: 30000 }),
   track: (id: number) => request<Track>(`${BASE}/tracks/${id}`),
