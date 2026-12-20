@@ -219,7 +219,7 @@ MIX_DATA = (
         "BLACKPINK — Shut Down",
         "PSY — Gentleman",
     )),
-    ("nostalgia", "Сағыныш", "2000–2010 жылдардағы хиттер", (
+    ("nostalgia", "Сағыныш", "2000–2019 жылдардағы хиттер", (
         "Akon — Right Now (Na Na Na)",
         "The Black Eyed Peas — My Humps",
         "50 Cent — Ayo Technology (feat. Justin Timberlake & Timbaland)",

@@ -12,6 +12,8 @@ from app.config.music import ALL_MIXES
 from app.domain.analytics.events import EventKind
 from app.domain.catalog.daily import TZ
 from app.domain.music.rankings import LIVE_MIXES, Rankings, playlists
+from app.domain.music.themes import RESERVE_KEYS, THEMES
+from app.domain.music.track import track_key
 from app.domain.music.wave import Taste, trending
 from app.infrastructure.db.models import UserEventModel
 from app.infrastructure.db.music_models import MusicDigestModel, MusicPreferencesModel, TrackModel
@@ -88,8 +90,10 @@ class PgWaveStore:
             if len(similar) < 5:
                 similar.append(right)
         repo = PgTrackRepository(self.db)
-        data["new"] = [t.id for t in await repo.list_recent(100) if t.id is not None]
-        data["best"] = [t.id for t in await repo.list_popular(100) if t.id is not None]
+        recent = await repo.list_recent(100)
+        popular = await repo.list_popular(100)
+        data["new"] = [t.id for t in recent if t.id is not None]
+        data["best"] = [t.id for t in popular if t.id is not None]
         # Вложенный снимок хранит только ключи, включая ещё не найденные.
         # Ночью повторяем их поиск одним пакетным запросом к каталогу.
         previous = _track_lists(old)
@@ -100,12 +104,20 @@ class PgWaveStore:
         mixes = ALL_MIXES + LIVE_MIXES
         keys = {k for mix in mixes for k in mix.keys}
         keys.update(k for ranking in feeds.values() for k in ranking)
+        keys.update(k for reserve in RESERVE_KEYS.values() for k in reserve)
         catalog = await repo.by_keys(sorted(keys))
-        visible = await self.visible([i for mix in mixes for i in previous.get(mix.key, [])])
-        data.update(playlists(
-            mixes, feeds, {k: t.id for k, t in catalog.items() if t.id is not None},
-            {k: t.performer for k, t in catalog.items()}, previous, visible,
-        ))
+        # Один пакет для всех тем. Сохраняем доступ к песням, вышедшим из чартов.
+        candidates = {i for theme in THEMES for i in previous.get(theme, [])}
+        candidates.update(data["week_hits"])
+        candidates.update(data["rising"])
+        candidates.difference_update(t.id for t in catalog.values() if t.id is not None)
+        extra = await repo.list_by_ids(sorted(candidates))
+        for track in (*extra, *popular, *recent):
+            catalog.setdefault(track_key(track.performer, track.title), track)
+        visible = await self.visible([
+            i for mix in mixes if mix.key not in THEMES for i in previous.get(mix.key, [])
+        ])
+        data.update(playlists(mixes, feeds, catalog, previous, visible, data, day))
         payload: dict[str, object] = {**data, "feeds": feeds}
         await self.db.merge(MusicDigestModel(id=1, day=day, payload=payload))
         await self.db.commit()

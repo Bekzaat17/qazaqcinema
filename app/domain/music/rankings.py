@@ -3,10 +3,13 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from app.domain.music.collections import Collection, CollectionKind
 from app.domain.music.mix_data import MIX_DATA
 from app.domain.music.search import fold
+from app.domain.music.themes import THEMES, primary, theme_order, theme_scores
+from app.domain.music.track import Track
 
 Rankings = dict[str, list[str]]
 
@@ -57,17 +60,23 @@ def replace_slots(
 
 
 def playlists(
-    mixes: Sequence[Collection], feeds: Rankings, ids: Mapping[str, int],
-    artists: Mapping[str, str], previous: Mapping[str, list[int]], visible: set[int],
+    mixes: Sequence[Collection], feeds: Rankings, catalog: Mapping[str, Track],
+    previous: Mapping[str, list[int]], visible: set[int],
+    signals: Mapping[str, list[int]], day: date,
 ) -> dict[str, list[int]]:
+    ids = {k: t.id for k, t in catalog.items() if t.id is not None and not t.is_hidden}
     top = combined(feeds)
+    scores = theme_scores(catalog, top, signals)
     targets = {**feeds, "top_kz": top[:100]}
     for slug, allowed in _ARTISTS.items():
         targets[slug] = [
-            key for key in top if fold(artists.get(key, "").split(" & ")[0]) in allowed
+            key for key in top if key in ids and primary(catalog[key].performer) in allowed
         ]
-    result = {}
+    result: dict[str, list[int]] = {}
     for mix in mixes:
+        if mix.key in THEMES:
+            result[mix.key] = theme_order(mix, catalog, scores, day)
+            continue
         old = [i for i in previous.get(mix.key, []) if i in visible]
         seed = [ids[k] for k in mix.keys if k in ids]
         if mix.key not in targets:
