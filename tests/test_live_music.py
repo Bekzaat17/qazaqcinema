@@ -373,13 +373,13 @@ def test_rotating_channels():
     assert tg.fallback_handles("Мияги Minor")[0] == "miyagi_black"
     channels = (*tg.KZ_CHANNELS, *tg.OTHER_CHANNELS, *tg.FOCUSED_CHANNELS)
     handles = {handle.lower() for handle in channels}
-    assert len(channels) == len(handles) == 66
+    assert len(channels) == len(handles) == 68
     for artist, group in tg.ARTIST_CHANNELS:
         assert set(group) <= handles
         assert tg.fallback_handles(artist)[0] == group[0]
     for query in ("Жол", "Қаракесек", "Miyagi", "Arctic Monkeys"):
         selection = tg.fallback_handles(query)
-        assert set(selection) == handles and len(selection) == 66
+        assert set(selection) == handles and len(selection) == 68
     assert tg.fallback_handles("Жол") != tg.fallback_handles("Алматы")
 
 
@@ -871,3 +871,92 @@ async def test_short_query_tries_other_spelling_within_same_channel_budget():
 ])
 def test_short_spelling_is_bounded(query, expected):
     assert tg.short_title_variant(query) == expected
+
+
+def aro_sample():
+    ch, msg = sample()
+    ch.username = "ander_muzykalar_kazaksha"
+    msg.audio.id, msg.audio.size = 5231304496201633114, 4305519
+    msg.file.performer, msg.file.title, msg.file.duration = "ㅤ", "қыймастық жыры ", 263
+    return ch, msg
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_verified_audio_rechecks_document_before_import(monkeypatch, replaced):
+    ch, msg = aro_sample()
+    row = tg.candidate(ch, msg, "ARO – Қимастық жыры")
+    assert row and row.performer == "ARO" and row.title == "Қимастық жыры"
+    client = session_client(monkeypatch)
+    archive = SimpleNamespace(id=4444, broadcast=True, username=None, creator=True)
+    client.get_entity.side_effect = [ch, archive]
+    client.get_messages.return_value = msg
+    bot = make_bot()
+    post = bot.forward_message.return_value
+    post.audio.duration, post.audio.file_size = msg.file.duration, msg.audio.size
+    post.audio.title, post.audio.performer = msg.file.title, msg.file.performer
+    bot.edit_message_caption.return_value = post
+    if replaced:
+        msg.audio.id += 1
+        assert tg.candidate(ch, msg, "") is None
+        assert await tg.import_post(bot, -1000000004444, row) is None
+        client.forward_messages.assert_not_awaited()
+    else:
+        upload, _ = await tg.import_post(bot, -1000000004444, row)
+        assert (upload.performer, upload.title) == ("ARO", "Қимастық жыры")
+        client.forward_messages.assert_awaited_once()
+    bot.forward_message.assert_not_awaited()
+
+
+async def test_verified_title_and_phrase_search_stay_in_budget():
+    calls = []
+
+    class Client:
+        async def __call__(self, request):
+            return SimpleNamespace(chats=[], messages=[], results=[])
+
+        async def get_entity(self, handle):
+            ch, _ = sample()
+            ch.username = handle
+            return ch
+
+        async def iter_messages(self, peer, **kwargs):
+            calls.append((peer.username, kwargs["search"]))
+            if peer.username == "ander_muzykalar_kazaksha" and kwargs["search"] == "қыймастық":
+                yield aro_sample()[1]
+            if peer.username == "livemusickz" and kwargs["search"] == "Ұмытпа":
+                _, msg = sample()
+                msg.file.performer, msg.file.title = "Rafa", "Ұмытпа"
+                yield msg
+
+    worker = tg.LiveSearch()
+    worker.client = Client()
+    rows = await worker.find("ARO – Қимастық жыры")
+    assert len(calls) == 2 and len(rows) == 1
+    calls.clear()
+    rows = await worker.find("Ұмытпа сені жоқ")
+    assert len(calls) <= tg.CHANNEL_LIMIT
+    assert [(row.performer, row.title) for row in rows] == [("Rafa", "Ұмытпа")]
+    assert not tg.related_song("ARO", "Aaron Smith", "Dancing")
+    assert not tg.related_song("ARO", "Dzharo", "Test")
+    assert tg.related_song("ARO", "ARO", "Жан жарым")
+    assert not tg.title_keyword("ARO — Қимастық жыры")
+
+
+async def test_phrase_suggestions_are_replaced_by_full_hits(monkeypatch):
+    from app.infrastructure.cache.music_search import RecentTitles
+
+    monkeypatch.setattr(api, "recent_titles", RecentTitles())
+    redis = FakeRedis(decode_responses=True)
+    music = AsyncMock()
+    music.search.return_value = []
+    query = "Ұмытпа сені жоқ"
+    suggestion = source().model_copy(update={"title": "Ұмытпа", "performer": "Rafa"})
+    exact = source().model_copy(update={"document_id": 72, "title": query})
+    lookup = AsyncMock(side_effect=[[suggestion], [exact]])
+    monkeypatch.setattr(api.live, "search", lookup)
+    args = AsyncMock(), AsyncMock(), redis, music, query, User(42)
+    first = await api.search(*args)
+    assert len(first) == 1 and first[0].suggestion
+    full = await api.search(*args, more=True)
+    assert len(full) == 1 and not full[0].suggestion and full[0].title == query
+    await redis.aclose()

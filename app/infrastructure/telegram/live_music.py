@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import time
+from dataclasses import replace
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
@@ -27,8 +28,10 @@ from app.domain.music.search import (
     related_song,
     short_title_variant,
     specific_song,
+    title_keyword,
 )
 from app.domain.music.track import UNKNOWN_PERFORMER, UNTITLED, AudioUpload, track_key, track_name
+from app.infrastructure.telegram.music_credits import source_terms, verified_audio
 
 SESSION = Path("/var/lib/qzsearch/session.json")
 LOG = logging.getLogger(__name__)
@@ -54,9 +57,10 @@ FOCUSED_CHANNELS = (
     "janaga_music", "jollyboborchestra", "ander_muzykalar_kazaksha", "qazaqsha_vibe_music",
     "miyagi_abzalov95", "vernyi023", "karakesek_16", "gulbanu200",
     "kendricklamarmusics", "kendricklamaralbom", "kendricklamarlovers",
-    "kayratnur", "kairatnurtasmyz",
+    "kayratnur", "kairatnurtasmyz", "muzykalar_kazaksha_ander9", "lyrics_music_kz",
 )
 ARTIST_CHANNELS = (
+    ("ARO", ("lyrics_music_kz", "vipkazakhi_017", "anderqm")),
     ("Қайрат Нұртас", ("kazamusic2026", "kz_auen", "kayratnur", "kairatnurtasmyz")),
     ("Kendrick Lamar", ("kendricklamarmusics", "kendricklamaralbom", "kendricklamarlovers")),
     ("Sadraddin", ("kazakhmusickz", "kazaksha_muzykalar_ander8", "baqyt_qushagynda")),
@@ -148,7 +152,11 @@ def candidate(ch: Any, msg: Any, query: str) -> Source | None:
         "", "", msg.file.duration, msg.file.title, msg.file.performer,
         getattr(msg.file, "name", None),
     ))
-    if name.performer == UNKNOWN_PERFORMER or name.title == UNTITLED:
+    verified = verified_audio(ch.username, msg.audio.id, msg.audio.size, msg.file.duration)
+    if verified:
+        name = verified.credit
+    if (not name.performer.strip(" ㅤ⠀\u200b") or name.performer == UNKNOWN_PERFORMER
+            or name.title == UNTITLED):
         return None
     if query and not related_song(query, name.performer, name.title):
         return None
@@ -251,6 +259,15 @@ class LiveSearch:
         from telethon.tl.types import InputMessagesFilterMusic, InputPeerEmpty
 
         hits: dict[str, Source] = {}
+        suggestions: dict[str, Source] = {}
+        keyword = "" if artist or artist_channels(query) else title_keyword(query)
+
+        def collect(row: Source) -> None:
+            if related_song(query, row.performer, row.title):
+                hits.setdefault(row.key, row)
+            elif keyword and keyword in match_text(row.title).split() and len(suggestions) < 20:
+                suggestions.setdefault(row.key, row)
+
         deadline = time.monotonic() + 9
 
         def complete() -> bool:
@@ -259,6 +276,10 @@ class LiveSearch:
             )
 
         def ranked() -> list[Source]:
+            if not hits and suggestions:
+                return sorted(suggestions.values(), key=lambda r: (
+                    match_text(r.title) != keyword, len(match_text(r.title)),
+                ))[:5]
             return sorted(hits.values(), key=lambda r: (
                 not exact_song(query, r.performer, r.title), len(r.key),
             ))[:RESULT_LIMIT]
@@ -281,10 +302,10 @@ class LiveSearch:
                 peers = {ch.id: ch for ch in result.chats}
                 for msg in result.messages:
                     ch = peers.get(getattr(msg.peer_id, "channel_id", None))
-                    if row := candidate(ch, msg, query):
-                        hits.setdefault(row.key, row)
+                    if row := candidate(ch, msg, ""):
+                        collect(row)
             except FloodWaitError as exc:
-                if not hits:
+                if not hits and not suggestions:
                     raise
                 self.retry_at = time.monotonic() + exc.seconds
                 return ranked()
@@ -322,7 +343,7 @@ class LiveSearch:
                     if len(channels) == 6:
                         break
             except FloodWaitError as exc:
-                if not hits:
+                if not hits and not suggestions:
                     raise
                 self.retry_at = time.monotonic() + exc.seconds
                 return ranked()
@@ -344,7 +365,9 @@ class LiveSearch:
             if words and all(word in match_text(f"{name} {getattr(ch, 'title', '')}")
                              for word in words)
         }
-        channels = preferred | focused | channels
+        tags = source_terms(query)
+        tagged = {name: channels.get(name, name) for name in tags}
+        channels = tagged | preferred | focused | channels
         for handle in fallback_handles(query):
             channels.setdefault(handle.lower(), handle)
 
@@ -363,14 +386,16 @@ class LiveSearch:
                 rows = []
                 username = ch.username.lower()
                 needle = spelling or (title_term if username in preferred else term)
-                if by_artist and username in focused:
+                if username in tags:
+                    needle = tags[username]
+                elif by_artist and username in focused:
                     # В тематических каналах имя часто есть только в тегах аудио.
                     needle = ""
                 async for msg in self.client.iter_messages(
                     ch, limit=45, search=needle,
                     filter=InputMessagesFilterMusic(),
                 ):
-                    if item := candidate(ch, msg, query):
+                    if item := candidate(ch, msg, ""):
                         rows.append(item)
                 return rows
             except FloodWaitError:
@@ -410,7 +435,7 @@ class LiveSearch:
                         return_exceptions=True,
                     )
             except TimeoutError:
-                if not hits:
+                if not hits and not suggestions:
                     raise
                 break
             for (name, spelling), batch in zip(scans[i:i+2], batches, strict=True):
@@ -421,12 +446,12 @@ class LiveSearch:
                 else:
                     visited.add(name if not spelling else name + ":alt")
                     for row in batch:
-                        hits.setdefault(row.key, row)
+                        collect(row)
             if time.monotonic() < self.retry_at:
-                if not hits:
+                if not hits and not suggestions:
                     raise RuntimeError("Telegram cooldown")
                 break
-        if not hits and time.monotonic() >= deadline:
+        if not hits and not suggestions and time.monotonic() >= deadline:
             raise TimeoutError
         return ranked()
 
@@ -519,6 +544,7 @@ async def import_post(bot: Bot, archive: int, row: Source) -> tuple[AudioUpload,
         raise TransferError("archive_access")
     if archive == row.channel_id:
         return None
+    verified = verified_audio(row.channel, row.document_id, row.size, row.duration_sec)
     handle = "@" + row.channel
     stage = "get_chat"
     try:
@@ -526,9 +552,16 @@ async def import_post(bot: Bot, archive: int, row: Source) -> tuple[AudioUpload,
         if chat.id != row.channel_id or chat.type != "channel" or chat.has_protected_content:
             return None
         stage = "forward_message"
-        post = await bot.forward_message(
-            chat_id=archive, from_chat_id=handle, message_id=row.post_id, disable_notification=True,
-        )
+        if verified:
+            # Сессия сверит Telegram document_id непосредственно перед пересылкой.
+            post = await session_copy(bot, archive, row)
+            if post is None:
+                return None
+        else:
+            post = await bot.forward_message(
+                chat_id=archive, from_chat_id=handle, message_id=row.post_id,
+                disable_notification=True,
+            )
     except (TelegramBadRequest, TelegramForbiddenError, TelegramNotFound) as exc:
         # Только однозначный отказ. При таймауте Telegram мог уже создать копию.
         LOG.info("Bot API %s (%s), пробуем сессию поиска", stage, type(exc).__name__)
@@ -544,6 +577,10 @@ async def import_post(bot: Bot, archive: int, row: Source) -> tuple[AudioUpload,
             audio.file_id, audio.file_unique_id, audio.duration, audio.title, audio.performer,
             audio.file_name, audio.file_size, audio.mime_type,
         )
+        if verified and (audio.title or "").strip() == verified.original_title:
+            upload = replace(
+                upload, title=verified.credit.title, performer=verified.credit.performer,
+            )
         name = track_name(upload)
         if (name.performer, name.title) == (row.performer, row.title):
             return upload, post.message_id

@@ -159,6 +159,9 @@ def related_song(query: str, performer: str, title: str) -> bool:
     key = " ".join(song_parts(performer, title))
     terms = match_text(query).split()
     tokens = key.split()
+    if len(terms) == 1 and len(terms[0]) == 3:
+        # ARO не должен совпадать с Aaron и Dzharo.
+        return terms[0] in tokens
     compact = key.replace(" ", "")
     return bool(terms) and all(
         word in compact if len(word) > 1 else word in tokens for word in terms
@@ -186,3 +189,14 @@ def request_keys(performer: str, title: str) -> set[str]:
         if variant := spelling_variant(label):
             keys.update((variant, f"{name} {variant}", f"{variant} {name}"))
     return {key.strip() for key in keys if key.strip()}
+
+
+def title_keyword(query: str) -> str:
+    """Для фразы без явного исполнителя разрешаем подсказки по полному слову."""
+    if re.search(r"\s[-–—]|[-–—]\s", query):
+        return ""
+    terms = match_text(query).split()
+    if len(terms) < 3:
+        return ""
+    word = max(terms, key=len)
+    return word if len(word) >= 5 and word.isalpha() else ""

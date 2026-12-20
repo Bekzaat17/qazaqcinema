@@ -21,7 +21,7 @@ from app.application.services.music_catalog_service import IngestOutcome, MusicC
 from app.application.services.music_library_service import MusicLibraryService
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
-from app.domain.music.search import artist_hint, fold, specific_song, title_match
+from app.domain.music.search import artist_hint, fold, related_song, specific_song, title_match
 from app.domain.music.track import track_key
 from app.infrastructure.cache.music_queue import search_queue
 from app.infrastructure.cache.music_search import SearchPage, recent_titles
@@ -42,6 +42,7 @@ class Hit(BaseModel):
     title: str
     duration_sec: int
     size: int
+    suggestion: bool = False
 
 
 class SearchResult(BaseModel):
@@ -111,12 +112,19 @@ async def search(
     if not page:
         page = SearchPage(expanded=False, rows=[])
 
+    visible = page.visible(local_keys)
+    strong = [row for row in visible if related_song(query, row.performer, row.title)]
+    # Не смешиваем частичную выдачу с полными совпадениями из предыдущих страниц.
+    if strong:
+        visible = strong
+    elif any(related_song(query, t.performer, t.title) for t in local):
+        visible = []
     hits = []
     async with redis.pipeline(transaction=False) as pipe:
-        for source in page.visible(local_keys)[:limit]:
+        for source in visible[:limit]:
             uid = secrets.token_hex(16)
             pipe.set(f"qm:hit:{user.telegram_id}:{uid}", source.model_dump_json(), ex=600)
-            hits.append(Hit(id=uid, **source.model_dump()))
+            hits.append(Hit(id=uid, suggestion=not strong, **source.model_dump()))
         await pipe.execute()
     if status:
         return SearchResult(items=hits, retry_after=retry_after)

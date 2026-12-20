@@ -40,3 +40,11 @@ test("Повтор после паузы не опережает Telegram и н�
   assert.equal(retryPlan(6, true).automatic, false);
   assert.equal(retryPlan(60, false).automatic, false);
 });
+
+test("Полные совпадения вытесняют подсказки по одному слову", () => {
+  const partial = { title: "Ұмытпа", performer: "Rafa", suggestion: true };
+  const full = { title: "Ұмытпа сені жоқ", performer: "Тест" };
+  assert.deepEqual(mergeHits([], [partial], 10), [partial]);
+  assert.deepEqual(mergeHits([partial], [full], 30), [full]);
+  assert.deepEqual(mergeHits([full], [partial], 30), [full]);
+});

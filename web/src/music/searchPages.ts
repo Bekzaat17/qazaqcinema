@@ -23,7 +23,9 @@ export function mergeHits(current: SongHit[], incoming: SongHit[], limit: number
     const key = JSON.stringify([item.performer, item.title]);
     if (!rows.has(key)) rows.set(key, item);
   }
-  return Array.from(rows.values()).slice(0, limit);
+  const results = Array.from(rows.values());
+  const strong = results.filter(item => !item.suggestion);
+  return (strong.length ? strong : results).slice(0, limit);
 }
 
 // Повторяем только короткую паузу и только один раз на действие слушателя.

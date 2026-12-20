@@ -18,6 +18,7 @@ export interface Track {
 }
 
 export interface SongHit {
+  suggestion?: boolean;
   id: string;
   title: string;
   performer: string;

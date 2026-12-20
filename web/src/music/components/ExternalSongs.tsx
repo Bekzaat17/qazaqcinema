@@ -95,6 +95,9 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
 
   return <div className="pb-6">
     <TrackList tracks={matches.slice(0, limit)} busy={busy} onSend={onSend} onMore={onMore} />
+    {hits[0]?.suggestion && (
+      <h2 className="px-2 py-2 text-sm font-semibold text-muted">Ұқсас әндер</h2>
+    )}
     {hits.map((hit) => {
       const track = saved[hit.id];
       if (track) return <TrackRow key={hit.id} track={track} busy={busy}

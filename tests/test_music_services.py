@@ -666,3 +666,10 @@ async def test_duplicate_and_rename_close_stale_requests_silently() -> None:
     assert fold("Kendrick Lamar — Money Trees") in requests.fulfilled
     assert "auru" not in requests.fulfilled
     assert not _NOTIFIER.sent
+
+
+async def test_suggested_track_does_not_fulfil_a_longer_request() -> None:
+    service, _, _, requests, _ = _catalog()
+    await service.ingest(AudioUpload("id", "uid", 155, "Ұмытпа", "Rafa"), 42, _NOW)
+    assert fold("Ұмытпа сені жоқ") not in requests.fulfilled
+    assert await service.request(1, "Ұмытпа сені жоқ", _NOW) == 1
