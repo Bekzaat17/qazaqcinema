@@ -34,7 +34,6 @@ from app.application.ports.music import (
     AudioSender,
     LibraryRepository,
     MusicArchive,
-    MusicChartLog,
     MusicRequestRepository,
     PlaylistRepository,
     RequestNotifier,
@@ -78,7 +77,6 @@ from app.application.services.ingestion_service import MovieIngestionService
 from app.application.services.milestone_service import MilestoneService
 from app.application.services.moderation_service import PaymentModerationService
 from app.application.services.music_catalog_service import MusicCatalogService
-from app.application.services.music_chart_service import MusicChartService
 from app.application.services.music_delivery_service import MusicDeliveryService
 from app.application.services.music_library_service import MusicLibraryService
 from app.application.services.payment_service import PaymentService
@@ -133,7 +131,6 @@ from app.infrastructure.db.repositories import (
 )
 from app.infrastructure.db.repositories.music import (
     PgLibraryRepository,
-    PgMusicChartLog,
     PgMusicRequestRepository,
     PgPlaylistRepository,
     PgTrackRepository,
@@ -404,7 +401,6 @@ class RequestProvider(Provider):
     music_library_repo = provide(PgLibraryRepository, provides=LibraryRepository)
     playlists_repo = provide(PgPlaylistRepository, provides=PlaylistRepository)
     music_requests_repo = provide(PgMusicRequestRepository, provides=MusicRequestRepository)
-    music_chart_log = provide(PgMusicChartLog, provides=MusicChartLog)
     music_reports = provide(PgMusicReports)
     wave_store = provide(PgWaveStore)
     wave_service = provide(WaveService)
@@ -426,13 +422,6 @@ class RequestProvider(Provider):
         return MusicDeliveryService(
             tracks, sender, users, events, lock, config.bot.username, playlists
         )
-
-    @provide
-    def music_chart(
-        self, tracks: TrackRepository, requests: MusicRequestRepository, log: MusicChartLog,
-        publisher: ChannelPublisher, config: AppConfig,
-    ) -> MusicChartService:
-        return MusicChartService(tracks, requests, log, publisher, config.bot.username)
     content_posting = provide(ContentPostingService)  # контент-план канала: ежечасный джоб
     content_seed = provide(ContentSeedService)  # заливка пула из YAML (tools/seed_content)
     riddle_announcement = provide(RiddleAnnouncementService)

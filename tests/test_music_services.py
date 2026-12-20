@@ -1,11 +1,10 @@
-"""Сервисы музыки на фейках: приём треков, отправка в чат, плейлисты, хит-парад."""
+"""Сервисы музыки на фейках: приём треков, отправка в чат, плейлисты."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
-from app.application.ports.channel import ChannelPost
 from app.application.ports.music import MusicRequest, PlaylistAddOutcome
 from app.application.ports.telegram import (
     RecipientUnreachableError,
@@ -16,7 +15,6 @@ from app.application.services.music_catalog_service import (
     MusicCatalogService,
     RenameOutcome,
 )
-from app.application.services.music_chart_service import MusicChartService
 from app.application.services.music_delivery_service import (
     ALBUM_SIZE,
     SEND_MAX,
@@ -26,7 +24,6 @@ from app.application.services.music_delivery_service import (
 from app.application.services.playlist_service import PlaylistService
 from app.domain.analytics.events import EventKind
 from app.domain.entities.user import User
-from app.domain.music.chart import ChartEntry
 from app.domain.music.collections import MIXES, get_collection
 from app.domain.music.links import MusicLink
 from app.domain.music.playlist import MAX_PLAYLISTS_PER_USER, Playlist
@@ -40,7 +37,6 @@ _NOW = datetime(2026, 11, 27, 19, 0, tzinfo=UTC)
 class FakeTracks:
     def __init__(self) -> None:
         self.rows: dict[int, Track] = {}
-        self.top: list[ChartEntry] = []
 
     async def get(self, track_id: int) -> Track | None:
         track = self.rows.get(track_id)
@@ -90,14 +86,8 @@ class FakeTracks:
         self.rows[track_id].is_hidden = True
         return True
 
-    async def top_played(self, since: datetime, until: datetime, limit: int) -> list[ChartEntry]:
-        return self.top[:limit]
-
     async def top_tracks(self, since: datetime, until: datetime, limit: int) -> list[Track]:
         return []
-
-    async def count_added(self, since: datetime, until: datetime) -> int:
-        return len(self.rows)
 
     async def count_uploaded(self, uploader_id: int) -> int:
         rows = self.rows.values()
@@ -445,50 +435,6 @@ async def test_saving_own_shared_link_does_not_duplicate() -> None:
     assert source is not None
     again = await service.save_shared(1, source.share_code, _NOW)
     assert again is source and len(playlists.rows) == 1
-
-
-# ── хит-парад ──────────────────────────────────────────────────────────────────
-
-
-class FakeChartLog:
-    def __init__(self) -> None:
-        self.weeks: dict[date, int] = {}
-
-    async def posted(self, week: date) -> bool:
-        return week in self.weeks
-
-    async def record(self, week: date, message_id: int, at: datetime) -> None:
-        self.weeks[week] = message_id
-
-
-class FakePublisher:
-    def __init__(self) -> None:
-        self.posts: list[ChannelPost] = []
-
-    async def publish(self, post: ChannelPost) -> int | None:
-        self.posts.append(post)
-        return 77
-
-
-async def test_weekly_chart_is_posted_once_per_week_with_music_button() -> None:
-    tracks, publisher = FakeTracks(), FakePublisher()
-    tracks.top = [ChartEntry("Ауру", "Қайрат Нұртас", 30)]
-    service = MusicChartService(
-        tracks, FakeRequests(), FakeChartLog(), publisher, "qazaqcinema_bot"  # type: ignore[arg-type]
-    )
-    assert await service.publish_weekly(_NOW)
-    assert not await service.publish_weekly(_NOW)
-    assert len(publisher.posts) == 1
-    assert publisher.posts[0].button_url == "https://t.me/qazaqcinema_bot?startapp=music"
-
-
-async def test_week_without_listens_posts_nothing() -> None:
-    publisher = FakePublisher()
-    service = MusicChartService(
-        FakeTracks(), FakeRequests(), FakeChartLog(), publisher, "bot"  # type: ignore[arg-type]
-    )
-    assert not await service.publish_weekly(_NOW)
-    assert not publisher.posts
 
 
 async def test_only_owner_reorders_and_order_is_kept() -> None:

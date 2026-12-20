@@ -8,11 +8,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
-from app.domain.music.chart import ChartEntry
 from app.domain.music.playlist import Playlist
 from app.domain.music.track import Track
 
@@ -80,12 +79,6 @@ class TrackRepository(Protocol):
     async def top_tracks(self, since: datetime, until: datetime, limit: int) -> list[Track]:
         """Треки с наибольшим числом РАЗНЫХ слушателей за окно (подборка «хиты недели»)."""
         ...
-
-    async def top_played(self, since: datetime, until: datetime, limit: int) -> list[ChartEntry]:
-        """Самые прослушиваемые за окно — по журналу прослушиваний, а не по счётчику."""
-        ...
-
-    async def count_added(self, since: datetime, until: datetime) -> int: ...
 
     async def count_uploaded(self, uploader_id: int) -> int:
         """Сколько видимых треков человек добавил в каталог («Сіз N ән қостыңыз»)."""
@@ -209,13 +202,6 @@ class MusicRequestRepository(Protocol):
         """Закрыть запросы, совпавшие с добавленным треком; вернуть РАЗНЫХ людей, которые
         их оставляли, — им бот напишет, что песня появилась."""
         ...
-
-
-class MusicChartLog(Protocol):
-    """Журнал еженедельных хит-парадов: одна публикация на неделю (UNIQUE по дате)."""
-
-    async def posted(self, week: date) -> bool: ...
-    async def record(self, week: date, message_id: int, at: datetime) -> None: ...
 
 
 class AudioSender(Protocol):

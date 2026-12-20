@@ -1,9 +1,9 @@
-"""Pg-адаптеры музыки: каталог треков, коллекция, плейлисты, запросы, хит-парад."""
+"""Pg-адаптеры музыки: каталог треков, коллекция, плейлисты, запросы."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import datetime
 
 from sqlalchemy import ColumnElement, Integer, and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -11,13 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.ports.music import MusicRequest, PlaylistAddOutcome, TrackStats
 from app.domain.analytics.events import EventKind
-from app.domain.music.chart import ChartEntry
 from app.domain.music.playlist import Playlist
 from app.domain.music.search import fold, words
 from app.domain.music.track import DUPLICATE_SECONDS, Track, track_key
 from app.infrastructure.db.models import UserEventModel
 from app.infrastructure.db.music_models import (
-    MusicChartPostModel,
     MusicRequestModel,
     MusicRequestVoteModel,
     PlaylistModel,
@@ -219,31 +217,6 @@ class PgTrackRepository:
             .limit(limit)
         )
         return [_track_to_domain(model) for model in await self._session.scalars(stmt)]
-
-    async def top_played(self, since: datetime, until: datetime, limit: int) -> list[ChartEntry]:
-        # Журнал прослушиваний, а не `play_count`: счётчик копится за всё время, и хит
-        # прошлого года стоял бы первым вечно. Считаем РАЗНЫХ людей — один человек,
-        # гоняющий трек по кругу, не делает его хитом.
-        listeners = func.count(func.distinct(UserEventModel.user_id))
-        stmt = (
-            select(TrackModel.title, TrackModel.performer, listeners)
-            .join(TrackModel, TrackModel.id == UserEventModel.meta.cast(Integer))
-            .where(*self._played_in(since, until))
-            .group_by(TrackModel.id, TrackModel.title, TrackModel.performer)
-            .order_by(listeners.desc(), TrackModel.id.desc())
-            .limit(limit)
-        )
-        rows = await self._session.execute(stmt)
-        return [ChartEntry(title, performer, int(plays)) for title, performer, plays in rows]
-
-    async def count_added(self, since: datetime, until: datetime) -> int:
-        total = await self._session.scalar(
-            select(func.count()).select_from(TrackModel).where(
-                TrackModel.created_at >= since, TrackModel.created_at < until, _visible
-            )
-        )
-        return int(total or 0)
-
 
     async def count_uploaded(self, uploader_id: int) -> int:
         total = await self._session.scalar(
@@ -674,22 +647,3 @@ class PgMusicRequestRepository:
             ))
         await self._session.commit()
         return voters
-
-
-class PgMusicChartLog:
-    def __init__(self, session: AsyncSession) -> None:
-        self._session = session
-
-    async def posted(self, week: date) -> bool:
-        found = await self._session.scalar(
-            select(MusicChartPostModel.week).where(MusicChartPostModel.week == week)
-        )
-        return found is not None
-
-    async def record(self, week: date, message_id: int, at: datetime) -> None:
-        await self._session.execute(
-            pg_insert(MusicChartPostModel)
-            .values(week=week, channel_message_id=message_id, posted_at=at)
-            .on_conflict_do_nothing(index_elements=["week"])
-        )
-        await self._session.commit()

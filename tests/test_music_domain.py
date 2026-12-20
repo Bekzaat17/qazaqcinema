@@ -1,10 +1,7 @@
-"""Правила музыки без БД: разбор названий, ссылки, подпись прослушивания, хит-парад."""
+"""Правила музыки без БД: разбор названий, ссылки, подпись прослушивания."""
 
 from __future__ import annotations
 
-from datetime import date
-
-from app.domain.music.chart import ChartEntry, WeeklyChart, has_content, render_chart
 from app.domain.music.links import MusicLink, parse_music_link
 from app.domain.music.playlist import DEFAULT_TITLE, TITLE_MAX, new_share_code, playlist_title
 from app.domain.music.search import fold, words
@@ -98,22 +95,6 @@ def test_playlist_title_is_trimmed_and_never_empty() -> None:
     assert playlist_title("   ") == DEFAULT_TITLE
     assert len(playlist_title("ә" * 500)) == TITLE_MAX
     assert len(new_share_code()) <= 16
-
-
-def test_chart_escapes_names_and_calls_for_missing_songs() -> None:
-    chart = WeeklyChart(
-        week=date(2026, 11, 23),
-        top=(ChartEntry("<b>Ән</b>", "A&B", 12),),
-        new_tracks=5,
-        wanted=("Жоқ ән",),
-    )
-    text = render_chart(chart)
-    assert "&lt;b&gt;Ән&lt;/b&gt;" in text and "A&amp;B" in text
-    assert "Жоқ ән" in text and "5 жаңа ән" in text
-
-
-def test_empty_chart_is_not_posted() -> None:
-    assert not has_content(WeeklyChart(date(2026, 11, 23), (), 3, ("x",)))
 
 
 def test_seo_paths_are_stable_and_reversible() -> None:

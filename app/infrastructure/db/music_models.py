@@ -128,16 +128,6 @@ class MusicRequestVoteModel(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
 
 
-class MusicChartPostModel(Base):
-    """Хит-парад недели в канале: неделя — первичный ключ, второй пост схема не пустит."""
-
-    __tablename__ = "music_chart_posts"
-
-    week: Mapped[date] = mapped_column(Date, primary_key=True)
-    channel_message_id: Mapped[int] = mapped_column(BigInteger)
-    posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-
-
 class MusicPreferencesModel(Base):
     __tablename__ = "music_preferences"
 

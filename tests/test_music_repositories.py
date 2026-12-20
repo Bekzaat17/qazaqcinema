@@ -1,8 +1,8 @@
-"""Интеграционные тесты музыки (Postgres): дубли, счётчики, плейлисты, запросы, хит-парад."""
+"""Интеграционные тесты музыки (Postgres): дубли, счётчики, плейлисты, запросы."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from app.application.ports.music import PlaylistAddOutcome
 from app.domain.analytics.events import EventKind
@@ -13,7 +13,6 @@ from app.domain.music.track import Track, track_key
 from app.infrastructure.db.repositories import PgUserEventRepository, PgUserRepository
 from app.infrastructure.db.repositories.music import (
     PgLibraryRepository,
-    PgMusicChartLog,
     PgMusicRequestRepository,
     PgPlaylistRepository,
     PgTrackRepository,
@@ -120,31 +119,6 @@ async def test_request_counts_distinct_people_and_closes_on_upload(session: Asyn
     assert sorted(await requests.fulfil(["ауру"], _NOW)) == [1, 2]
     assert await requests.fulfil(["ауру"], _NOW) == []  # уже закрыт — второй раз не пишем
     assert await requests.list_open(10) == []
-
-
-async def test_chart_counts_distinct_listeners_in_window(session: AsyncSession) -> None:
-    tracks = PgTrackRepository(session)
-    users, events = PgUserRepository(session), PgUserEventRepository(session)
-    hit = await tracks.add(_track("u1", title="Хит"))
-    other = await tracks.add(_track("u2", title="Басқа"))
-    for user_id in (1, 2, 3):
-        await users.upsert(User(telegram_id=user_id))
-    for user_id in (1, 2):
-        await events.add(user_id, EventKind.TRACK_PLAY, str(hit.id))
-    for _ in range(5):
-        await events.add(3, EventKind.TRACK_PLAY, str(other.id))
-    since, until = _NOW - timedelta(days=3650), _NOW + timedelta(days=3650)
-    top = await tracks.top_played(since, until, 10)
-    assert [(entry.title, entry.plays) for entry in top] == [("Хит", 2), ("Басқа", 1)]
-
-
-async def test_chart_log_is_once_per_week(session: AsyncSession) -> None:
-    log = PgMusicChartLog(session)
-    week = date(2026, 11, 23)
-    assert not await log.posted(week)
-    await log.record(week, 10, _NOW)
-    await log.record(week, 11, _NOW)
-    assert await log.posted(week)
 
 
 async def test_reorder_sets_play_order_and_rejects_stale_set(session: AsyncSession) -> None:

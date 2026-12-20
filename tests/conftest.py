@@ -15,7 +15,7 @@ _TABLES = (
     "users, movies, payment_requests, user_events, favorites, "
     "daily_reports, milestones, search_queries, channel_member_events, "
     "content_items, channel_post_log, quiz_answers, tracks, user_tracks, playlists, "
-    "playlist_tracks, music_requests, music_request_votes, music_chart_posts, "
+    "playlist_tracks, music_requests, music_request_votes, "
     "music_preferences, music_digest"
 )
 

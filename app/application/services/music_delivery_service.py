@@ -141,7 +141,7 @@ class MusicDeliveryService:
             )
 
     async def record_play(self, user_id: int, track: Track) -> None:
-        """Засчитать прослушивание: счётчик популярности и журнал для хит-парада."""
+        """Засчитать прослушивание: счётчик популярности и журнал для хитов недели."""
         if track.id is None:
             return
         await self._tracks.increment_play_count(track.id)
