@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import date
 from functools import lru_cache
+from typing import Protocol
 
 from app.domain.music.collections import MIXES, Collection
 from app.domain.music.mix_data import MIX_DATA
@@ -99,7 +100,15 @@ _TITLES = {
 }
 
 
-def matches(slug: str, key: str, track: Track) -> bool:
+class SongLabels(Protocol):
+    @property
+    def performer(self) -> str: ...
+
+    @property
+    def title(self) -> str: ...
+
+
+def matches(slug: str, key: str, track: SongLabels) -> bool:
     if key in _SONGS[slug]:
         return True
     if slug in _ARTISTS:

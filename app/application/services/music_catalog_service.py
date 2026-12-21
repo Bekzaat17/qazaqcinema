@@ -30,6 +30,7 @@ from app.domain.music.playlist import Playlist
 from app.domain.music.search import fold, request_keys
 from app.domain.music.seo import canonical_artists
 from app.domain.music.track import (
+    SYSTEM_UPLOADER,
     AudioUpload,
     Track,
     is_music,
@@ -140,7 +141,8 @@ class MusicCatalogService:
         if existing is not None:
             if existing.is_hidden or existing.id is None:
                 return IngestResult(IngestOutcome.HIDDEN)
-            await self._library.add(uploader_id, existing.id, now)
+            if uploader_id != SYSTEM_UPLOADER:
+                await self._library.add(uploader_id, existing.id, now)
             await self.close_requests(existing, now)
             return IngestResult(IngestOutcome.EXISTING, existing)
 
@@ -151,7 +153,8 @@ class MusicCatalogService:
             track_key(name.performer, name.title), upload.duration_sec
         )
         if duplicate is not None and duplicate.id is not None:
-            await self._library.add(uploader_id, duplicate.id, now)
+            if uploader_id != SYSTEM_UPLOADER:
+                await self._library.add(uploader_id, duplicate.id, now)
             await self.close_requests(duplicate, now)
             return IngestResult(IngestOutcome.EXISTING, duplicate)
         if archive_id is None:
@@ -172,9 +175,17 @@ class MusicCatalogService:
                 (upload.performer, upload.title) != (name.performer, name.title)
             ),
         ))
-        if track.id is None:
+        if track.id is None or track.is_hidden:
             return IngestResult(IngestOutcome.HIDDEN)
+        if uploader_id == SYSTEM_UPLOADER:
+            await self.close_requests(track, now)
+            added = track.archive_message_id == archive_id
+            return IngestResult(IngestOutcome.ADDED if added else IngestOutcome.EXISTING, track)
         await self._library.add(uploader_id, track.id, now)
+        if track.uploader_id == SYSTEM_UPLOADER:
+            # Ночная копия успела зарегистрироваться за время пересылки пользователя.
+            await self.close_requests(track, now)
+            return IngestResult(IngestOutcome.EXISTING, track)
         await self._events.add(uploader_id, EventKind.TRACK_UPLOAD, str(track.id))
         voters = await self.close_requests(track, now)
         # Ждавшим песню — личное письмо: человек возвращается сам, а загрузивший помог

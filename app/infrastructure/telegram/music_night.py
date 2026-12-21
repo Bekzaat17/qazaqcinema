@@ -6,6 +6,7 @@ import logging
 from datetime import datetime
 from itertools import zip_longest
 
+from dishka import AsyncContainer
 from telethon.errors import FloodWaitError
 from telethon.tl.types import InputMessagesFilterMusic
 
@@ -21,9 +22,12 @@ from app.infrastructure.telegram.live_music import (
     candidate,
     public_channel,
 )
+from app.infrastructure.telegram.music_availability import IndexVerifier
+from app.infrastructure.telegram.music_refill import NightRefill
 
 LOG = logging.getLogger(__name__)
-NIGHT_LIMIT = 12
+IMPORT_START = 180
+NIGHT_END = 200
 PAGE_SIZE = 80
 # Начинаем с источников, где живой поиск пропускает часть тегов.
 _PRIORITY = ("kalifarniya_kz", "music909mu", "aidosik_music")
@@ -34,11 +38,10 @@ CHANNELS = tuple(
 )
 
 
-def rotation(progress: dict[str, tuple[int, int]], day: int) -> list[str]:
-    today = sum(value[0] == day for value in progress.values())
-    older = [n for n in CHANNELS if progress.get(n, (0, 0))[0] < day]
-    older.sort(key=lambda n: progress.get(n, (0, 0))[0])
-    return older[:max(0, NIGHT_LIMIT - today)]
+def rotation(day: int) -> tuple[str, ...]:
+    # Разные позиции в расписании при регулярной занятости отдельных минут.
+    shift = day * 17 % len(CHANNELS)
+    return CHANNELS[shift:] + CHANNELS[:shift]
 
 
 async def read_page(
@@ -53,7 +56,7 @@ async def read_page(
             await worker.connect()
             ch = await worker.peer(name)
             if not public_channel(ch) or ch.username.lower() != name:
-                return [], 0
+                return None
             messages = await worker.client.get_messages(
                 ch, offset_id=offset, limit=PAGE_SIZE, filter=InputMessagesFilterMusic(),
             )
@@ -65,36 +68,50 @@ async def read_page(
         return None
 
 
-async def run_night(index: MusicIndex, worker: LiveSearch, day: int) -> None:
+async def night_step(
+    index: MusicIndex, worker: LiveSearch, verifier: IndexVerifier,
+    refill: NightRefill, now: datetime,
+) -> None:
+    minute = now.hour * 60 + now.minute
+    if (minute >= NIGHT_END or worker.lock.locked() or worker.search_wait
+            or not worker.budget.background_ready):
+        return
+    day = now.date().toordinal()
+    if not await asyncio.to_thread(index.claim, day * 1440 + minute):
+        return
+    channels = rotation(day)
+    if minute >= IMPORT_START:
+        await refill.step(day, minute - IMPORT_START, channels)
+        return
+    if minute >= len(channels) * 2:
+        name = channels[(minute - len(channels) * 2) % len(channels)]
+        oldest = await asyncio.to_thread(index.oldest, name)
+        if oldest and not worker.lock.locked():
+            checked, removed = await verifier.check(oldest, len(oldest))
+            await index.discard_many(removed)
+            if checked:
+                await asyncio.to_thread(index.confirm, checked)
+            LOG.info("Сверка @%s: подтверждено %d, удалено %d", name, len(checked), len(removed))
+        return
+    name = channels[minute // 2]
     progress = await asyncio.to_thread(index.progress)
-    for name in rotation(progress, day):
-        if datetime.now(TZ).hour != 3 or worker.search_wait:
-            break
-        cursor = progress.get(name, (0, 0))[1]
-        try:
-            newest = await read_page(worker, name, 0)
-            if newest is not None:
-                rows, offset = newest
-                if cursor and offset and cursor <= offset:
-                    await asyncio.sleep(30)
-                    history = (
-                        await read_page(worker, name, cursor)
-                        if datetime.now(TZ).hour == 3 else None
-                    )
-                    if history is not None:
-                        older, offset = history
-                        rows.extend(older)
-                    else:
-                        offset = cursor
-                await asyncio.to_thread(index.save, name, day, offset, rows)
-                LOG.info("Музыка: @%s, обработано %d записей", name, len(rows))
-        except Exception as exc:
-            LOG.warning("Пропуск @%s (%s)", name, type(exc).__name__)
-            await asyncio.to_thread(index.save, name, day, cursor, [])
-        await asyncio.sleep(30)
+    cursor = progress.get(name, (0, 0))[1]
+    history = minute % 2
+    if history and not cursor:
+        return
+    page = await read_page(worker, name, cursor if history else 0)
+    if page is None:
+        return
+    rows, offset = page
+    if not history and offset and 0 < cursor <= offset:
+        offset = cursor
+    await asyncio.to_thread(index.save, name, day, offset, rows)
+    LOG.info("Индекс @%s: обработано %d, позиция %d", name, len(rows), offset)
 
 
-async def maintain_index(index: MusicIndex, worker: LiveSearch) -> None:
+async def maintain_index(index: MusicIndex, worker: LiveSearch, container: AsyncContainer) -> None:
+    verifier = IndexVerifier(worker)
+    refill = NightRefill(container, index, worker)
     while True:
         try:
             if not await asyncio.to_thread(SESSION.is_file):
@@ -102,9 +119,7 @@ async def maintain_index(index: MusicIndex, worker: LiveSearch) -> None:
             else:
                 if not index.enabled:
                     await asyncio.to_thread(index.prepare)
-                now = datetime.now(TZ)
-                if now.hour == 3 and not worker.search_wait and not worker.budget.slow:
-                    await run_night(index, worker, now.date().toordinal())
+                await night_step(index, worker, verifier, refill, datetime.now(TZ))
         except Exception as exc:
-            LOG.warning("Ночной индекс недоступен (%s)", type(exc).__name__)
-        await asyncio.sleep(300)
+            LOG.warning("Ночной шаг музыки пропущен (%s)", type(exc).__name__)
+        await asyncio.sleep(60)

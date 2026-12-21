@@ -52,7 +52,9 @@ async def _ping_redis(container: AsyncContainer) -> None:
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     await _ping_redis(app.state.dishka_container)
     await asyncio.to_thread(live.budget.restore)
-    task = asyncio.create_task(maintain_index(music_index, live), name="music_index")
+    task = asyncio.create_task(
+        maintain_index(music_index, live, app.state.dishka_container), name="music_index",
+    )
     try:
         yield
     finally:

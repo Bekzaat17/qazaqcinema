@@ -71,7 +71,8 @@ class PgMusicReports:
             func.count().label("total"),
             func.count().filter(TrackModel.created_at >= since).label("added"),
             func.count().filter(
-                TrackModel.created_at >= since, TrackModel.uploader_id.not_in(self._admins),
+                TrackModel.created_at >= since, TrackModel.uploader_id > 0,
+                TrackModel.uploader_id.not_in(self._admins),
             ).label("uploads"),
         ).where(TrackModel.is_hidden.is_(False), TrackModel.created_at < until))).one()
         # Срезы по пользователю за 14 дней, без списков треков в сообщении админу.

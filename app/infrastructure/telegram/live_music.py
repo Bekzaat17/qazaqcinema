@@ -17,6 +17,7 @@ from aiogram.exceptions import (
     TelegramBadRequest,
     TelegramForbiddenError,
     TelegramNotFound,
+    TelegramRetryAfter,
 )
 from aiogram.types import Message
 from pydantic import BaseModel
@@ -648,6 +649,9 @@ async def session_copy(bot: Bot, archive: int, row: Source) -> Message | None:
             chat_id=archive, message_id=post_id, parse_mode=None,
             caption=f"{row.performer} — {row.title}",
         )
+    except TelegramRetryAfter:
+        await discard_copy(bot, archive, post_id)
+        raise
     except TelegramAPIError as exc:
         LOG.warning("Бот не смог подтвердить копию %d (%s)", post_id, type(exc).__name__)
         await discard_copy(bot, archive, post_id)

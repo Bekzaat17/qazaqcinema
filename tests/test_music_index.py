@@ -20,14 +20,10 @@ from tests.test_live_music import sample, source
 
 
 def test_balanced_night_rotation():
-    progress = {}
-    for day in range(1, 7):
-        selection = night.rotation(progress, day)
-        assert len(selection) == 12
-        for name in selection:
-            progress[name] = day, 0
-        assert not night.rotation(progress, day)
-    assert set(progress) == set(night.CHANNELS)
+    assert len(set(night.CHANNELS)) == len(night.CHANNELS) == 70
+    assert night.rotation(1) != night.rotation(2)
+    assert set(night.rotation(1)) == set(night.CHANNELS)
+    assert {night.rotation(day)[0] for day in range(70)} == set(night.CHANNELS)
     assert tg.fallback_handles("2026")[:2] == ["kalifarniya_kz", "popularity_english_songs"]
     assert not related_song("1465", "Kalifarniya", "114659")
 

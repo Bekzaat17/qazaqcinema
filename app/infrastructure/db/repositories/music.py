@@ -13,7 +13,7 @@ from app.application.ports.music import MusicRequest, PlaylistAddOutcome, TrackS
 from app.domain.analytics.events import EventKind
 from app.domain.music.playlist import Playlist
 from app.domain.music.search import fold, request_keys, spelling_variant, words
-from app.domain.music.track import DUPLICATE_SECONDS, Track, track_key
+from app.domain.music.track import DUPLICATE_SECONDS, SYSTEM_UPLOADER, Track, track_key
 from app.infrastructure.db.models import UserEventModel
 from app.infrastructure.db.music_models import (
     AudioTagsModel,
@@ -71,10 +71,24 @@ class PgTrackRepository:
         return _track_to_domain(model) if model else None
 
     async def add(self, track: Track) -> Track:
+        key = track_key(track.performer, track.title)
+        # Обычная загрузка и ночной импорт могут закончить пересылку одновременно.
+        await self._session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key))))
+        conditions = [TrackModel.search_key == key]
+        if track.uploader_id != SYSTEM_UPLOADER:
+            conditions.extend([
+                TrackModel.uploader_id == SYSTEM_UPLOADER, _visible,
+                func.abs(TrackModel.duration_sec - track.duration_sec) <= DUPLICATE_SECONDS,
+            ])
+        conflict = await self._session.scalar(select(TrackModel).where(*conditions).limit(1))
+        if conflict is not None:
+            existing_track = _track_to_domain(conflict)
+            await self._session.commit()
+            return existing_track
         values = {
             "title": track.title,
             "performer": track.performer,
-            "search_key": track_key(track.performer, track.title),
+            "search_key": key,
             "duration_sec": track.duration_sec,
             "telegram_file_id": track.telegram_file_id,
             "file_unique_id": track.file_unique_id,

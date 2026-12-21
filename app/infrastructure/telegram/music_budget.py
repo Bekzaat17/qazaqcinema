@@ -38,6 +38,12 @@ class MusicBudget:
             until = max(until, self._calls[-minute] + 60)
         return max(0, math.ceil(until - now))
 
+    @property
+    def background_ready(self) -> bool:
+        # Не занимать сессию сразу после поиска и оставить запас на следующую страницу.
+        return (not self.slow and not self.wait and len(self._calls) < 12
+                and (not self._calls or time.monotonic() - self._calls[-1] >= 10))
+
     def take(self) -> bool:
         # Без ожидания и без await между проверкой и списанием.
         if self.wait:
