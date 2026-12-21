@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import OrderedDict, deque
+from collections import OrderedDict
 
 from telethon.errors import FloodWaitError, RPCError
 
@@ -20,14 +20,13 @@ LOG = logging.getLogger(__name__)
 VALID_SECONDS = 300
 MAX_ENTRIES = 4096
 CHECK_SECONDS = 1.2
-GROUPS_PER_MINUTE = 60
+MAX_GROUPS = 6
 
 
 class IndexVerifier:
     def __init__(self, worker: LiveSearch) -> None:
         self.worker = worker
         self.valid: OrderedDict[str, float] = OrderedDict()
-        self.calls: deque[float] = deque()
 
     def _fresh(self, row: Source) -> bool:
         return self.valid.get(row.model_dump_json(), 0) > time.monotonic()
@@ -43,6 +42,8 @@ class IndexVerifier:
         worker = self.worker
         try:
             async with asyncio.timeout(0.65):
+                if not worker.budget.take():
+                    return
                 ch = await worker.peer(rows[0].channel.lower())
                 if not public_channel(ch) or -(10**12 + ch.id) != rows[0].channel_id:
                     return
@@ -61,7 +62,7 @@ class IndexVerifier:
                     else:
                         self._remember(row)
         except FloodWaitError as exc:
-            worker.retry_at = max(worker.retry_at, time.monotonic() + exc.seconds)
+            await worker.budget.flood(exc.seconds)
         except (RPCError, OSError, ValueError):
             return
         except Exception as exc:
@@ -73,33 +74,29 @@ class IndexVerifier:
         removed: list[Source] = []
         if not rows or limit <= 0:
             return [], removed
-        if all(self._fresh(r) for r in rows[:limit]):
+        if self.worker.search_wait or all(self._fresh(r) for r in rows[:limit]):
             return [r for r in rows if self._fresh(r)], removed
         worker = self.worker
         try:
             async with asyncio.timeout(CHECK_SECONDS), worker.lock:
                 if all(self._fresh(r) for r in rows[:limit]):
                     return [r for r in rows if self._fresh(r)], removed
-                now = time.monotonic()
-                while self.calls and self.calls[0] <= now - 60:
-                    self.calls.popleft()
                 groups: dict[tuple[str, int], list[Source]] = {}
                 for row in rows:
                     if not self._fresh(row):
                         groups.setdefault((row.channel.lower(), row.channel_id), []).append(row)
-                pending = list(groups.values())[:min(12, GROUPS_PER_MINUTE - len(self.calls))]
-                if pending and not worker.retry_after:
+                pending = sorted(groups.values(), key=len, reverse=True)[:MAX_GROUPS]
+                if pending and not worker.search_wait:
                     await worker.connect()
-                    while pending and not worker.retry_after:
+                    while pending and not worker.search_wait:
                         missing = limit - len({r.key for r in rows if self._fresh(r)})
                         if missing <= 0:
                             break
-                        size = min(PARALLEL, missing)
+                        size = min(1 if worker.budget.slow else PARALLEL, missing)
                         batch, pending = pending[:size], pending[size:]
-                        self.calls.extend(time.monotonic() for _ in batch)
                         await asyncio.gather(*(self._group(group, removed) for group in batch))
         except FloodWaitError as exc:
-            worker.retry_at = max(worker.retry_at, time.monotonic() + exc.seconds)
+            await worker.budget.flood(exc.seconds)
         except TimeoutError:
             pass
         except Exception as exc:

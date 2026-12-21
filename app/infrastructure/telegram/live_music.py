@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from app.domain.music.search import (
     title_keyword,
 )
 from app.domain.music.track import UNKNOWN_PERFORMER, UNTITLED, AudioUpload, track_key, track_name
+from app.infrastructure.telegram.music_budget import MusicBudget
 from app.infrastructure.telegram.music_credits import source_terms, verified_audio
 
 SESSION = Path("/var/lib/qzsearch/session.json")
@@ -82,8 +83,8 @@ ARTIST_CHANNELS = (
     ("Guf", ("oldrussianraps", "bastaaudio")),
     ("Kanye West", ("kanye_west_music_nn",)),
 )
-CHANNEL_LIMIT = 16
-PARALLEL = 4
+CHANNEL_LIMIT = 8
+PARALLEL = 2
 FIRST_CHANNELS = 6
 RESULT_LIMIT = 50
 
@@ -124,7 +125,9 @@ def fallback_handles(query: str) -> list[str]:
     # Сохраняем места для крупных музыкальных каналов нужного алфавита.
     anchors = (
         ["popularity_english_songs", "kendricklamarmusics", "english_songs0"]
-        if english else ["hit_kz", "kazakhmusickz", "music909mu", "kayratnur", "kairatnurtasmyz"]
+        if english else [
+            "hit_kz", "livemusickz", "music909mu", "kazakhmusickz", "kayratnur", "kairatnurtasmyz",
+        ]
     )
     if normalized.replace(" ", "").isdigit():
         # Цифры не указывают на язык. Не тратим весь бюджет на зарубежные каналы.
@@ -165,9 +168,7 @@ def alternate_scans(
         if match_text(label) in artists:
             retries.extend((name, label) for name in handles[:2])
     if spelling := telegram_spelling(term):
-        retries.extend((name, spelling) for name in (
-            "music909mu", "hit_kz", "kazakhmusickz", "livemusickz",
-        ))
+        retries[:0] = [(name, spelling) for name in ("music909mu", "hit_kz")]
     return retries[:4]
 
 
@@ -226,23 +227,23 @@ class SearchGoal:
     needed: int
     keys: frozenset[str] = frozenset()
     documents: frozenset[int] = frozenset()
+    visited: set[str] = field(default_factory=set, compare=False)
 
 
 class LiveSearch:
-    def __init__(self) -> None:
+    def __init__(self, budget: MusicBudget | None = None) -> None:
+        self.budget = budget or MusicBudget()
         self.client: Any = None
         self.lock = asyncio.Lock()
         self.retry_at = 0.0
         self.peers: dict[str, tuple[float, Any]] = {}
         self.discovery: dict[str, tuple[float, list[Any]]] = {}
-        self.scanned: dict[str, set[str]] = {}
 
     async def close(self) -> None:
         if self.client:
             await self.client.disconnect()
             self.client = None
             self.peers.clear()
-            self.scanned.clear()
             self.discovery.clear()
 
     async def connect(self) -> None:
@@ -260,8 +261,12 @@ class LiveSearch:
             await self.client.connect()
 
     @property
+    def search_wait(self) -> int:
+        return max(self.retry_after, self.budget.wait)
+
+    @property
     def retry_after(self) -> int:
-        return max(0, math.ceil(self.retry_at - time.monotonic()))
+        return max(0, math.ceil(max(self.retry_at, self.budget.until) - time.monotonic()))
 
     async def peer(self, handle: str) -> Any:
         expires, ch = self.peers.get(handle, (0.0, None))
@@ -269,10 +274,10 @@ class LiveSearch:
             ch = await self.client.get_entity(handle)
             if handle not in self.peers and len(self.peers) >= 80:
                 self.peers.pop(next(iter(self.peers)))
-            self.peers[handle] = (time.monotonic() + 300, ch)
+            self.peers[handle] = (time.monotonic() + 3600, ch)
         return ch
 
-    async def discover(self, phrase: str) -> list[Any]:
+    async def discover(self, phrase: str, *, cached_only: bool = False) -> list[Any]:
         from telethon.tl.functions.contacts import SearchRequest
 
         key = hashlib.sha256(phrase.casefold().encode()).hexdigest()
@@ -280,6 +285,8 @@ class LiveSearch:
         cached = self.discovery.get(key)
         if cached and cached[0] > now:
             return cached[1]
+        if cached_only or not self.budget.take():
+            return []
         result = await self.client(SearchRequest(q=phrase, limit=20))
         ids = {getattr(peer, "channel_id", None) for peer in result.results}
         channels = [ch for ch in result.chats if ch.id in ids and public_channel(ch)][:6]
@@ -292,7 +299,7 @@ class LiveSearch:
         self, query: str, *, expanded: bool = False, resume: bool = False, artist: str = "",
         goal: SearchGoal | None = None,
     ) -> list[Source] | None:
-        if self.retry_after:
+        if self.search_wait:
             return None
         if not await asyncio.to_thread(SESSION.is_file):
             return None
@@ -300,15 +307,17 @@ class LiveSearch:
 
         try:
             async with asyncio.timeout(12), self.lock:
-                if self.retry_after:
+                if self.search_wait:
                     return None
                 try:
                     await self.connect()
-                    return await self.find(
+                    rows = await self.find(
                         query, expanded=expanded, resume=resume, artist=artist, goal=goal,
                     )
+                    # Не кешируем исчерпание бюджета как отсутствие песни.
+                    return None if not rows and self.search_wait else rows
                 except FloodWaitError as exc:
-                    self.retry_at = time.monotonic() + exc.seconds
+                    await self.budget.flood(exc.seconds)
                     LOG.warning("Telegram приостановил поиск на %d с", exc.seconds)
         except TimeoutError:
             LOG.warning("Истёк срок ожидания поиска Telegram")
@@ -345,8 +354,8 @@ class LiveSearch:
                 suggestions.setdefault(row.key, row)
 
         start = time.monotonic()
-        deadline = start + (9 if expanded else 3)
-        initial = start + (3 if expanded else 0.65)
+        deadline = start + (4 if expanded else 3)
+        initial = start + (1 if expanded else 0.65)
         timed_out = False
 
         def complete() -> bool:
@@ -370,15 +379,10 @@ class LiveSearch:
             alternate = artist
         variants = [(query, 30), (alternate, 15)] if alternate else [(query, 45)]
         # Не повторяем один и тот же обход при нажатии «Тағы көрсету».
-        query_id = hashlib.sha256(query.casefold().encode()).hexdigest()
-        visited = self.scanned.get(query_id, set()) if resume else set()
-        if not resume or query_id not in self.scanned:
-            if len(self.scanned) >= 80:
-                self.scanned.pop(next(iter(self.scanned)))
-            self.scanned[query_id] = visited
+        visited = target.visited
         # Результаты общего поиска уже сохранены в кеше первой страницы.
         for text, limit in ([] if resume else variants):
-            if time.monotonic() >= initial:
+            if time.monotonic() >= initial or not self.budget.take():
                 break
             try:
                 request = SearchGlobalRequest(
@@ -396,7 +400,7 @@ class LiveSearch:
             except FloodWaitError as exc:
                 if not hits and not suggestions:
                     raise
-                self.retry_at = time.monotonic() + exc.seconds
+                await self.budget.flood(exc.seconds)
                 return ranked()
             except TimeoutError:
                 timed_out = True
@@ -420,22 +424,18 @@ class LiveSearch:
         if by_artist:
             term = title_term = artist
         channels: dict[str, Any] = {}
-        phrases: tuple[str, ...] = (query, term) if not alternate else (query.split(" — ")[0],)
+        phrase = query.split(" — ")[0] if alternate else query
         # По имени чаще возвращаются фан-чаты. Ищем музыкальные каналы
         # по handle в том же бюджете, даже если слушатель ввёл только имя.
         handle = "".join(re.findall(r"[a-z0-9]+", artist.casefold()))
         if len(handle) >= 4:
-            phrases = (handle, handle + "music") if alternate else (handle + "music", handle)
-        if alternate and not resume:
-            phrases = phrases[:1]
-        if match_text(query).replace(" ", "").isdecimal() and not artist:
-            phrases = ()
-        for phrase in dict.fromkeys(phrases):
-            if len(channels) >= FIRST_CHANNELS or time.monotonic() >= initial:
-                break
+            phrase = handle if alternate else handle + "music"
+        # Продолжение использует кеш и уже известные каналы без новых SearchRequest.
+        discover = not (artists or match_text(query).replace(" ", "").isdecimal()) or by_artist
+        if discover and not self.budget.slow and time.monotonic() < initial:
             try:
                 async with asyncio.timeout_at(initial):
-                    found = await self.discover(phrase)
+                    found = await self.discover(phrase, cached_only=resume)
                 for ch in found:
                     channels[ch.username.lower()] = ch
                     if len(channels) == FIRST_CHANNELS:
@@ -443,13 +443,12 @@ class LiveSearch:
             except FloodWaitError as exc:
                 if not hits and not suggestions:
                     raise
-                self.retry_at = time.monotonic() + exc.seconds
+                await self.budget.flood(exc.seconds)
                 return ranked()
             except TimeoutError:
                 timed_out = True
-                break
             except RPCError:
-                continue
+                pass
 
         # Приоритет для каналов исполнителя, не теряя уже полученные объекты Telegram.
         preferred = {
@@ -500,12 +499,19 @@ class LiveSearch:
         scans: list[tuple[str, str | None]] = []
         if resume and short and short != term and not by_artist:
             for name in KZ_CHANNELS[:4]:
-                if name in visited and (name + ":alt") not in visited:
+                if (name + ":alt") not in visited:
                     scans.append((name, short))
         scans.extend((name, None) for name in channels if name not in visited)
         if not resume and not by_artist and len(parts) > 1 and not tags and title_words:
             scans[FIRST_CHANNELS:FIRST_CHANNELS] = alternate_scans(artists, title_term)
-        scans = scans[:CHANNEL_LIMIT]
+        # Редкая песня без новых совпадений не требует полного обхода на каждом нажатии.
+        cap = CHANNEL_LIMIT
+        if not by_artist and len(target.keys) + len(hits) <= 2:
+            if resume:
+                cap = 4
+            elif target.keys or any(exact_song(query, r.performer, r.title) for r in hits.values()):
+                cap = 6
+        scans = scans[:min(cap, 3) if self.budget.slow else cap]
 
         async def bounded(name: str, spelling: str | None, until: float) -> list[Source]:
             async with asyncio.timeout_at(until):
@@ -515,11 +521,18 @@ class LiveSearch:
         # документа сначала достаточно двух проверенных источников.
         i = 0
         while i < len(scans) and not complete() and time.monotonic() < deadline:
-            end = min(i + PARALLEL, FIRST_CHANNELS) if i < FIRST_CHANNELS else i + PARALLEL
+            parallel = 1 if self.budget.slow else PARALLEL
+            end = i + parallel
             if tags and not i and not resume:
                 end = min(end, len(tags))
-            group = scans[i:end]
-            i = end
+            group = []
+            for pair in scans[i:end]:
+                if not self.budget.take():
+                    break
+                group.append(pair)
+            if not group:
+                break
+            i += len(group)
             until = deadline if expanded else min(deadline, time.monotonic() + 0.65)
             if not expanded and i <= FIRST_CHANNELS:
                 until = min(until, start + 1.5)
@@ -531,7 +544,7 @@ class LiveSearch:
             }
             pending = set(tasks)
             try:
-                while pending and not complete() and time.monotonic() >= self.retry_at:
+                while pending and not complete() and not self.retry_after:
                     done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
                     for task, (name, spelling) in tasks.items():
                         if task not in done:
@@ -541,7 +554,7 @@ class LiveSearch:
                         except TimeoutError:
                             timed_out = True
                         except FloodWaitError as exc:
-                            self.retry_at = max(self.retry_at, time.monotonic() + exc.seconds)
+                            await self.budget.flood(exc.seconds)
                         else:
                             visited.add(name if not spelling else name + ":alt")
                             for row in batch:
@@ -551,7 +564,7 @@ class LiveSearch:
                     task.cancel()
                 if pending:
                     await asyncio.gather(*pending, return_exceptions=True)
-            if time.monotonic() < self.retry_at:
+            if self.retry_after:
                 if not hits and not suggestions:
                     raise RuntimeError("Telegram cooldown")
                 break
@@ -583,11 +596,11 @@ class LiveSearch:
 
         if not row.document_id:
             return None
-        if time.monotonic() < self.retry_at:
+        if self.retry_after:
             raise TransferError("telegram_cooldown")
         try:
             async with asyncio.timeout(16), self.lock:
-                if time.monotonic() < self.retry_at:
+                if self.retry_after:
                     raise TransferError("telegram_cooldown")
                 await self.connect()
                 channel = await self.client.get_entity("@" + row.channel)
@@ -608,14 +621,14 @@ class LiveSearch:
                     return None
                 return int(sent.id)
         except FloodWaitError as exc:
-            self.retry_at = max(self.retry_at, time.monotonic() + exc.seconds)
+            await self.budget.flood(exc.seconds)
             raise TransferError("telegram_cooldown") from exc
         except (ValueError, RPCError, OSError, TimeoutError) as exc:
             LOG.warning("Ошибка переноса поста в архив (%s)", type(exc).__name__)
             raise TransferError("transfer_failed") from exc
 
 
-live = LiveSearch()
+live = LiveSearch(MusicBudget(SESSION.with_name("cooldown.json")))
 
 
 async def discard_copy(bot: Bot, archive: int, post_id: int) -> None:

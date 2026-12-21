@@ -28,6 +28,7 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
   const [saved, setSaved] = useState<Record<string, Track>>({});
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
+  const [resumeTime, setResumeTime] = useState("");
   const [pause, setPause] = useState<"waiting" | "retry" | null>(null);
   const [retry, setRetry] = useState(0);
   const library = useLibrary();
@@ -50,6 +51,11 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
           setHits(prev => mergeHits(prev, items, needed));
           const plan = retryPlan(retry_after, repeated);
           if (plan) {
+            setResumeTime(retry_after >= 60
+              ? new Date(Date.now() + plan.delayMs).toLocaleTimeString("kk-KZ", {
+                hour: "2-digit", minute: "2-digit", second: "2-digit",
+              })
+              : "");
             setPause("waiting");
             timer = setTimeout(() => {
               if (abort.signal.aborted) return;
@@ -132,7 +138,9 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
       <Loader2 className="ui-spinner" /> Ән іздеп жатырмыз…
     </div>}
     {pause === "waiting" && <p role="status" className="p-3 text-center text-sm text-muted">
-      Іздеуге уақытша шектеу қойылды. Сәл күте тұрыңыз.
+      {resumeTime
+        ? `Қосымша іздеу ${resumeTime} уақытынан кейін қолжетімді болады.`
+        : "Іздеуге уақытша шектеу қойылды. Сәл күте тұрыңыз."}
     </p>}
     {!loading && pause !== "waiting" && !error && (more || pause) && <button disabled={!!pending || busy}
       onClick={() => pause ? setRetry(n => n + 1) : setLimit(n => n + PAGE_STEP)}

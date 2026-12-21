@@ -273,6 +273,20 @@ async def test_live_concurrency_and_partial_timeout():
     worker.client = Client()
     rows = await worker.find("1465")
     assert [r.title for r in rows] == ["1465"]
-    assert peak == tg.PARALLEL == 4
+    assert peak == tg.PARALLEL == 2
     assert len(visited) <= tg.CHANNEL_LIMIT
     assert visited[:6] == tg.fallback_handles("1465")[:6]
+
+
+async def test_night_and_verifier_share_foreground_budget(monkeypatch):
+    verifier, msg = verifier_for(monkeypatch)
+    worker = verifier.worker
+    assert all(worker.budget.take() for _ in range(11))
+    row = source().model_copy(update={"indexed": True})
+    assert await verifier.check([row], 1) == ([row], [])
+    assert worker.search_wait > 0
+    assert await night.read_page(worker, row.channel, msg.id) is None
+    assert await worker.search("Ауру") is None
+    assert await verifier.check([row], 1) == ([row], [])
+    worker.client.get_messages.assert_awaited_once()
+    assert not worker.retry_after

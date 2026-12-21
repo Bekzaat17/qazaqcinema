@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from datetime import datetime
 from itertools import zip_longest
 
@@ -25,7 +24,7 @@ from app.infrastructure.telegram.live_music import (
 
 LOG = logging.getLogger(__name__)
 NIGHT_LIMIT = 12
-PAGE_SIZE = 40
+PAGE_SIZE = 80
 # Начинаем с источников, где живой поиск пропускает часть тегов.
 _PRIORITY = ("kalifarniya_kz", "music909mu", "aidosik_music")
 _KZ = (*_PRIORITY, *(name for name in KZ_CHANNELS if name not in _PRIORITY))
@@ -45,12 +44,14 @@ def rotation(progress: dict[str, tuple[int, int]], day: int) -> list[str]:
 async def read_page(
     worker: LiveSearch, name: str, offset: int,
 ) -> tuple[list[Source], int] | None:
-    if worker.lock.locked() or worker.retry_after:
+    if worker.lock.locked() or worker.search_wait:
         return None
     try:
         async with worker.lock, asyncio.timeout(2):
+            if worker.budget.slow or not worker.budget.take():
+                return None
             await worker.connect()
-            ch = await worker.client.get_entity(name)
+            ch = await worker.peer(name)
             if not public_channel(ch) or ch.username.lower() != name:
                 return [], 0
             messages = await worker.client.get_messages(
@@ -59,7 +60,7 @@ async def read_page(
             rows = [row for m in messages if (row := candidate(ch, m, ""))]
             return rows, messages[-1].id if len(messages) == PAGE_SIZE else 0
     except FloodWaitError as exc:
-        worker.retry_at = max(worker.retry_at, time.monotonic() + exc.seconds)
+        await worker.budget.flood(exc.seconds)
         LOG.info("Ночной обход приостановлен Telegram на %d с", exc.seconds)
         return None
 
@@ -67,7 +68,7 @@ async def read_page(
 async def run_night(index: MusicIndex, worker: LiveSearch, day: int) -> None:
     progress = await asyncio.to_thread(index.progress)
     for name in rotation(progress, day):
-        if datetime.now(TZ).hour != 3 or worker.retry_after:
+        if datetime.now(TZ).hour != 3 or worker.search_wait:
             break
         cursor = progress.get(name, (0, 0))[1]
         try:
@@ -102,7 +103,7 @@ async def maintain_index(index: MusicIndex, worker: LiveSearch) -> None:
                 if not index.enabled:
                     await asyncio.to_thread(index.prepare)
                 now = datetime.now(TZ)
-                if now.hour == 3 and not worker.retry_after:
+                if now.hour == 3 and not worker.search_wait and not worker.budget.slow:
                     await run_night(index, worker, now.date().toordinal())
         except Exception as exc:
             LOG.warning("Ночной индекс недоступен (%s)", type(exc).__name__)

@@ -98,8 +98,16 @@ async def search(
     needed = remaining(known)
     if needed > 0:
         seen = local_keys | {row.key for row in known}
-        candidates = [r for r in await music_index.lookup(query) if r.key not in seen]
-        indexed, removed = await index_verifier.check(candidates[:needed + 6], needed)
+        documents = {row.document_id for row in known if row.document_id}
+        candidates = [
+            r for r in await music_index.lookup(query)
+            if r.key not in seen and r.document_id not in documents
+        ]
+        # Сначала разные песни, затем резервные копии на случай удаления поста.
+        primary = unique_sources(candidates)
+        posts = {(row.channel_id, row.post_id) for row in primary}
+        backups = [r for r in candidates if (r.channel_id, r.post_id) not in posts]
+        indexed, removed = await index_verifier.check((primary + backups)[:needed + 6], needed)
         await music_index.discard_many(removed)
         if indexed:
             known = unique_sources([*known, *indexed])
@@ -113,7 +121,7 @@ async def search(
         missing = remaining(found)
         if missing <= 0 or (previous and previous.attempted(stage)):
             return previous
-        if live.retry_after or not await limiter.hit("source_live:global", 20, 60):
+        if live.search_wait or not await limiter.hit("source_live:global", 10, 60):
             return None
         artist = artist_hint(query, [track.performer for track in local])
         if not artist:
@@ -123,14 +131,15 @@ async def search(
         goal = SearchGoal(
             missing, frozenset(local_keys | {r.key for r in found}),
             frozenset(r.document_id for r in found if r.document_id),
+            visited=set(previous.visited) if previous else set(),
         )
         rows = await live.search(
-            query, expanded=more, resume=bool(previous and previous.searched_to),
+            query, expanded=more, resume=bool(previous),
             artist=artist, goal=goal,
         )
         if rows is None:
             return None
-        recent_titles.remember(rows)
+        recent_titles.remember(unique_sources(rows))
         # Индекс не попадает в долгий кеш: ему нужна отдельная проверка через 5 минут.
         earlier = previous.visible(local_keys) if previous else []
         merged = unique_sources([*earlier, *rows])
@@ -138,6 +147,7 @@ async def search(
         updated = SearchPage(
             rows=(matches or merged)[:RESULT_LIMIT],
             searched_to=stage if not live.retry_after else 0,
+            visited=goal.visited,
         )
         # Добор не должен бесконечно продлевать свежесть исходной страницы.
         if previous and earlier:
@@ -147,14 +157,16 @@ async def search(
 
     retry_after = 0
     if needed > 0 and not (page and page.attempted(stage)):
-        updated = await search_queue.run(query, stage, refresh)
+        updated = None if live.search_wait else await search_queue.run(query, stage, refresh)
         if updated is None:
             page = page or cached
-            retry_after = live.retry_after or 6
+            retry_after = live.search_wait or 6
         else:
             page = updated
             retry_after = live.retry_after
         known = combined(page)
+    if retry_after and remaining(known) <= 0:
+        retry_after = 0
     visible = known
     strong = [row for row in visible if related_song(query, row.performer, row.title)]
     strong.sort(key=lambda row: not exact_song(query, row.performer, row.title))

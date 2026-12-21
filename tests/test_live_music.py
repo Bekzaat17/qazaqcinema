@@ -406,7 +406,7 @@ async def test_bounded_channel_lookup():
     search.client = Client()
     assert not await search.find("Kanye West Home")
     assert visited[0] == ("kanye_west_music_nn", "Home")
-    assert len(visited) == 16
+    assert len(visited) == tg.CHANNEL_LIMIT
 
 
 async def test_exact_global_result_still_checks_channels():
@@ -461,6 +461,9 @@ async def test_alternate_spelling_with_m4a_and_no_file_download():
 
 @pytest.mark.parametrize("query", ["Kendrick", "Kendrick Lamar"])
 async def test_artist_search_pages_reuse_cache_without_duplicates(monkeypatch, query):
+    from app.infrastructure.cache.music_search import RecentTitles
+
+    monkeypatch.setattr(api, "recent_titles", RecentTitles())
     artist = "Kendrick Lamar"
     assert not tg.exact_song(query, artist, "Money Trees (feat. Jay Rock)")
     assert tg.related_song(query, artist, "Money Trees (feat. Jay Rock)")
@@ -550,7 +553,7 @@ def test_recent_titles_bounded_and_expire(monkeypatch):
     cache.remember([source(), track])
     assert not cache.matches("Ауру")
     assert cache.matches("Money Trees")
-    future = music_search.time.monotonic() + 601
+    future = music_search.time.monotonic() + 3601
     monkeypatch.setattr(music_search.time, "monotonic", lambda: future)
     assert not cache.matches("Money Trees")
 
@@ -578,11 +581,12 @@ async def test_cold_title_search_and_continuation_after_empty_global():
 
     worker = tg.LiveSearch()
     worker.client = Client()
-    rows = await worker.find("N95")
+    goal = tg.SearchGoal(10)
+    rows = await worker.find("N95", goal=goal)
     assert [(r.performer, r.title) for r in rows] == [("Kendrick Lamar", "N95")]
     first = set(visited)
     visited.clear()
-    await worker.find("N95", resume=True, expanded=True)
+    await worker.find("N95", resume=True, expanded=True, goal=goal)
     assert 0 < len(visited) <= tg.CHANNEL_LIMIT
     assert not first.intersection(visited)
 
@@ -707,7 +711,7 @@ async def test_cooldown_serves_stale_without_caching_outage(monkeypatch):
     music = AsyncMock()
     music.search.return_value = []
     args = AsyncMock(), AsyncMock(), redis, music
-    stale = SearchPage(rows=[source()], refreshed=time.time() - 1900)
+    stale = SearchPage(rows=[source()], refreshed=time.time() - 7300)
     await stale.store(redis, "old")
     lookup = AsyncMock(return_value=[])
     monkeypatch.setattr(api.live, "search", lookup)
@@ -788,7 +792,7 @@ async def test_flood_wait_after_global_hits_preserves_partial_results():
     ])
     rows = await worker.find("Ауру")
     assert [row.title for row in rows] == ["Ауру"]
-    assert 0 < worker.retry_after <= 35
+    assert 60 <= worker.retry_after <= 61
 
 
 async def test_global_budget_only_applies_to_cache_misses(monkeypatch):
@@ -835,7 +839,11 @@ async def test_legacy_mp3_search_and_archive_agree_on_channel_credit():
     bot.delete_message.assert_awaited_once()
 
 
-async def test_short_query_tries_other_spelling_within_same_channel_budget():
+async def test_short_query_tries_other_spelling_within_same_channel_budget(monkeypatch):
+    from app.infrastructure.telegram import music_budget
+
+    now = 100
+    monkeypatch.setattr(music_budget, "time", SimpleNamespace(monotonic=lambda: now))
     calls, scans = [], []
 
     class Client:
@@ -859,15 +867,17 @@ async def test_short_query_tries_other_spelling_within_same_channel_budget():
 
     worker = tg.LiveSearch()
     worker.client = Client()
-    assert not await worker.find("Ауру")
+    goal = tg.SearchGoal(10)
+    assert not await worker.find("Ауру", goal=goal)
     assert calls[:2] == ["Ауру", "auru"] and len(calls) <= 3
     assert ("hit_kz", "Ауру") in scans and len(scans) <= 16
     first = set(scans)
     scans.clear()
-    rows = await worker.find("Ауру", resume=True, expanded=True)
+    rows = await worker.find("Ауру", resume=True, expanded=True, goal=goal)
     assert not first.intersection(scans) and len(scans) <= 16
     assert [row.title for row in rows] == ["A-U-R-U"]
     scans.clear()
+    now += 11
     await worker.find("A-U-R-U")
     assert scans and all(needle == "auru" for _, needle in scans)
 
@@ -915,7 +925,11 @@ async def test_verified_audio_rechecks_document_before_import(monkeypatch, repla
     bot.forward_message.assert_not_awaited()
 
 
-async def test_verified_title_and_phrase_search_stay_in_budget():
+async def test_verified_title_and_phrase_search_stay_in_budget(monkeypatch):
+    from app.infrastructure.telegram import music_budget
+
+    now = 100
+    monkeypatch.setattr(music_budget, "time", SimpleNamespace(monotonic=lambda: now))
     calls = []
 
     class Client:
@@ -941,6 +955,7 @@ async def test_verified_title_and_phrase_search_stay_in_budget():
     rows = await worker.find("ARO – Қимастық жыры")
     assert 2 < len(calls) <= tg.CHANNEL_LIMIT and len(rows) == 1
     calls.clear()
+    now += 11
     rows = await worker.find("Ұмытпа сені жоқ")
     assert len(calls) <= tg.CHANNEL_LIMIT
     assert [(row.performer, row.title) for row in rows] == [("Rafa", "Ұмытпа")]
@@ -1031,3 +1046,131 @@ async def test_full_page_does_not_wait_for_slow_channel():
     async with asyncio.timeout(0.5):
         rows = await worker.find("Ауру", goal=tg.SearchGoal(1))
     assert rows and cancelled.is_set()
+
+
+async def test_budget_windows_and_restart_after_flood(tmp_path, monkeypatch):
+    from app.infrastructure.telegram import music_budget
+
+    now = 100
+    clock = SimpleNamespace(monotonic=lambda: now, time=lambda: 10000 + now)
+    monkeypatch.setattr(music_budget, "time", clock)
+    path = tmp_path / "cooldown.json"
+    budget = music_budget.MusicBudget(path)
+    for _ in range(12):
+        assert budget.take()
+    assert not budget.take() and budget.wait == 10
+    now += 10
+    assert all(budget.take() for _ in range(12))
+    assert not budget.take() and budget.wait == 50
+    now += 50
+    assert budget.take()
+    await budget.flood(5)
+    await budget.flood(12)
+    assert not budget.take() and budget.wait == 60
+    now += 10
+    restored = music_budget.MusicBudget(path)
+    restored.restore()
+    assert restored.wait == 50 and not restored.take()
+    now += 50
+    assert restored.slow and all(restored.take() for _ in range(4))
+    assert not restored.take()
+    await restored.flood(10)
+    assert restored.wait == 120
+    await restored.flood(24224)
+    assert restored.wait == 24224
+    now += 24224 + 1800
+    assert not restored.slow and restored.take()
+
+
+async def test_artist_cache_supplies_all_stages_and_title_during_pause(monkeypatch):
+    import time
+
+    from app.infrastructure.cache.music_search import RecentTitles
+
+    cache = RecentTitles()
+    tracks = [source().model_copy(update={
+        "performer": "Kendrick Lamar", "title": f"Track {i}", "document_id": i,
+    }) for i in range(1, 51)]
+    cache.remember(tracks)
+    cache.remember([source().model_copy(update={"indexed": True})])
+    assert not cache.matches("Ауру")
+    monkeypatch.setattr(api, "recent_titles", cache)
+    monkeypatch.setattr(api.live, "retry_at", time.monotonic() + 24224)
+    lookup = AsyncMock()
+    monkeypatch.setattr(api.live, "search", lookup)
+    music = AsyncMock()
+    music.search.return_value = []
+    async with FakeRedis(decode_responses=True) as redis:
+        args = AsyncMock(), AsyncMock(), redis, music
+        for n in (10, 30, 50):
+            result = await api.search(*args, "Kendrick", User(1), limit=n, more=n > 10, status=True)
+            assert len({r.title for r in result.items}) == n and not result.retry_after
+        result = await api.search(*args, "Kendrick Lamar — Track 45", User(1), status=True)
+        assert [r.title for r in result.items] == ["Track 45"]
+        assert result.retry_after > 0
+    lookup.assert_not_awaited()
+
+
+async def test_visited_channels_survive_redis_roundtrip(monkeypatch):
+    from app.infrastructure.cache.music_search import RecentTitles
+
+    monkeypatch.setattr(api, "recent_titles", RecentTitles())
+    visits = []
+
+    async def scan(q, *, goal, **kwargs):
+        visits.append(set(goal.visited))
+        goal.visited.add(f"channel{len(visits)}")
+        return []
+
+    monkeypatch.setattr(api.live, "search", scan)
+    music = AsyncMock()
+    music.search.return_value = []
+    async with FakeRedis(decode_responses=True) as redis:
+        args = AsyncMock(), AsyncMock(), redis, music, "N95", User(1)
+        for n in (10, 10, 30, 30, 50, 50, 10):
+            assert not await api.search(*args, limit=n, more=n > 10)
+    assert visits == [set(), {"channel1"}, {"channel1", "channel2"}]
+
+
+async def test_cold_then_cached_artist_and_title_with_real_budget(monkeypatch):
+    from app.infrastructure.cache.music_search import RecentTitles
+
+    ch, _ = sample()
+    ch.username = "kendricklamarmusics"
+    songs = []
+    for i in range(1, 51):
+        _, msg = sample()
+        msg.file.performer = "Kendrick Lamar"
+        msg.file.title = "N95" if i == 1 else f"Track {i}"
+        msg.audio.id = msg.id = i
+        songs.append(msg)
+
+    class Client:
+        async def __call__(self, request):
+            return SimpleNamespace(chats=[ch], results=[], messages=songs[:20])
+
+        async def get_entity(self, name):
+            if name == ch.username:
+                return ch
+            raise ValueError
+
+        async def iter_messages(self, peer, **kwargs):
+            for msg in songs[20:]:
+                yield msg
+
+    worker = tg.LiveSearch()
+    worker.client = Client()
+    worker.connect = AsyncMock()
+    monkeypatch.setattr(api, "live", worker)
+    monkeypatch.setattr(tg, "SESSION", tg.Path(__file__))
+    monkeypatch.setattr(api, "recent_titles", RecentTitles())
+    music = AsyncMock()
+    music.search.return_value = []
+    async with FakeRedis(decode_responses=True) as redis:
+        args = AsyncMock(), AsyncMock(), redis, music
+        for query in ("Kendrick Lamar", "Kendrick"):
+            for n in (10, 30, 50):
+                result = await api.search(*args, query, User(1), limit=n, more=n > 10, status=True)
+                assert len({r.title for r in result.items}) == n and not result.retry_after
+        assert worker.connect.await_count == 2
+        assert not worker.search_wait
