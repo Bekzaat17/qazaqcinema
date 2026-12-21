@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
@@ -28,7 +28,6 @@ from app.domain.music.search import (
     match_text,
     related_song,
     short_title_variant,
-    specific_song,
     telegram_spelling,
     title_keyword,
 )
@@ -222,6 +221,13 @@ class TransferError(Exception):
     """Код ошибки для API без названий каналов и данных сессии."""
 
 
+@dataclass(frozen=True)
+class SearchGoal:
+    needed: int
+    keys: frozenset[str] = frozenset()
+    documents: frozenset[int] = frozenset()
+
+
 class LiveSearch:
     def __init__(self) -> None:
         self.client: Any = None
@@ -284,6 +290,7 @@ class LiveSearch:
 
     async def search(
         self, query: str, *, expanded: bool = False, resume: bool = False, artist: str = "",
+        goal: SearchGoal | None = None,
     ) -> list[Source] | None:
         if self.retry_after:
             return None
@@ -298,7 +305,7 @@ class LiveSearch:
                 try:
                     await self.connect()
                     return await self.find(
-                        query, expanded=expanded, resume=resume, artist=artist,
+                        query, expanded=expanded, resume=resume, artist=artist, goal=goal,
                     )
                 except FloodWaitError as exc:
                     self.retry_at = time.monotonic() + exc.seconds
@@ -312,11 +319,14 @@ class LiveSearch:
 
     async def find(
         self, query: str, *, expanded: bool = False, resume: bool = False, artist: str = "",
+        goal: SearchGoal | None = None,
     ) -> list[Source]:
         from telethon.errors import FloodWaitError, RPCError
         from telethon.tl.functions.messages import SearchGlobalRequest
         from telethon.tl.types import InputMessagesFilterMusic, InputPeerEmpty
 
+        target = goal or SearchGoal(RESULT_LIMIT if expanded else 10)
+        documents = set(target.documents)
         hits: dict[str, Source] = {}
         suggestions: dict[str, Source] = {}
         if not artist:
@@ -325,8 +335,12 @@ class LiveSearch:
         keyword = "" if artist or artist_channels(query) else title_keyword(query)
 
         def collect(row: Source) -> None:
+            if row.key in target.keys or row.key in hits or row.document_id in documents:
+                return
             if related_song(query, row.performer, row.title):
-                hits.setdefault(row.key, row)
+                hits[row.key] = row
+                if row.document_id:
+                    documents.add(row.document_id)
             elif keyword and keyword in match_text(row.title).split() and len(suggestions) < 20:
                 suggestions.setdefault(row.key, row)
 
@@ -336,9 +350,7 @@ class LiveSearch:
         timed_out = False
 
         def complete() -> bool:
-            return len(hits) >= (RESULT_LIMIT if expanded else 10) or any(
-                specific_song(query, row.performer, row.title) for row in hits.values()
-            )
+            return len(hits) >= target.needed
 
         def ranked() -> list[Source]:
             if not hits and suggestions:
@@ -357,6 +369,13 @@ class LiveSearch:
             # Telegram не всегда индексирует префиксы. Раскрываем только однозначное имя.
             alternate = artist
         variants = [(query, 30), (alternate, 15)] if alternate else [(query, 45)]
+        # Не повторяем один и тот же обход при нажатии «Тағы көрсету».
+        query_id = hashlib.sha256(query.casefold().encode()).hexdigest()
+        visited = self.scanned.get(query_id, set()) if resume else set()
+        if not resume or query_id not in self.scanned:
+            if len(self.scanned) >= 80:
+                self.scanned.pop(next(iter(self.scanned)))
+            self.scanned[query_id] = visited
         # Результаты общего поиска уже сохранены в кеше первой страницы.
         for text, limit in ([] if resume else variants):
             if time.monotonic() >= initial:
@@ -476,13 +495,6 @@ class LiveSearch:
             except (RPCError, OSError, ValueError):
                 return []
 
-        # Не повторяем один и тот же обход при нажатии «Тағы көрсету».
-        query_id = hashlib.sha256(query.casefold().encode()).hexdigest()
-        visited = self.scanned.get(query_id, set()) if resume else set()
-        if not expanded:
-            if len(self.scanned) >= 80:
-                self.scanned.pop(next(iter(self.scanned)))
-            self.scanned[query_id] = visited
         # На расширенной странице пробуем другую запись в крупных каналах.
         # Это замена части обхода, бюджет остаётся прежним.
         scans: list[tuple[str, str | None]] = []
@@ -511,22 +523,34 @@ class LiveSearch:
             until = deadline if expanded else min(deadline, time.monotonic() + 0.65)
             if not expanded and i <= FIRST_CHANNELS:
                 until = min(until, start + 1.5)
-            batches = await asyncio.gather(
-                *(bounded(name, spelling, until) for name, spelling in group),
-                return_exceptions=True,
-            )
-            for (name, spelling), batch in zip(group, batches, strict=True):
-                if isinstance(batch, TimeoutError):
-                    timed_out = True
-                    continue
-                if isinstance(batch, FloodWaitError):
-                    self.retry_at = max(self.retry_at, time.monotonic() + batch.seconds)
-                elif isinstance(batch, BaseException):
-                    raise batch
-                else:
-                    visited.add(name if not spelling else name + ":alt")
-                    for row in batch:
-                        collect(row)
+            # Не ждём медленный канал, когда быстрые уже заполнили страницу.
+            # Отменённые каналы остаются доступными для следующего прохода.
+            tasks = {
+                asyncio.create_task(bounded(name, spelling, until)): (name, spelling)
+                for name, spelling in group
+            }
+            pending = set(tasks)
+            try:
+                while pending and not complete() and time.monotonic() >= self.retry_at:
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    for task, (name, spelling) in tasks.items():
+                        if task not in done:
+                            continue
+                        try:
+                            batch = task.result()
+                        except TimeoutError:
+                            timed_out = True
+                        except FloodWaitError as exc:
+                            self.retry_at = max(self.retry_at, time.monotonic() + exc.seconds)
+                        else:
+                            visited.add(name if not spelling else name + ":alt")
+                            for row in batch:
+                                collect(row)
+            finally:
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
             if time.monotonic() < self.retry_at:
                 if not hits and not suggestions:
                     raise RuntimeError("Telegram cooldown")

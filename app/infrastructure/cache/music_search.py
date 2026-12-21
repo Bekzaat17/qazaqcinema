@@ -9,11 +9,11 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.domain.music.search import match_text, song_parts
-from app.infrastructure.telegram.live_music import RESULT_LIMIT, Source
+from app.infrastructure.telegram.live_music import Source
 
 
 def _key(query: str) -> str:
-    return "qm:query:v9:" + hashlib.sha256(query.casefold().encode()).hexdigest()
+    return "qm:query:v10:" + hashlib.sha256(query.casefold().encode()).hexdigest()
 
 
 class RecentTitles:
@@ -48,7 +48,8 @@ recent_titles = RecentTitles()
 
 class SearchPage(BaseModel):
     refreshed: float = Field(default_factory=time.time)
-    expanded: bool
+    attempted_at: float = Field(default_factory=time.time)
+    searched_to: int = 0
     rows: list[Source]
 
     @classmethod
@@ -66,19 +67,19 @@ class SearchPage(BaseModel):
     def visible(self, local: set[str]) -> list[Source]:
         return [row for row in self.rows if row.key not in local]
 
-    def needs_more(self, local: set[str], limit: int, requested: bool) -> bool:
-        return requested and not self.expanded and len(self.visible(local)) < limit
+    def attempted(self, stage: int) -> bool:
+        # Не повторяем тот же неполный проход при каждом открытии поиска.
+        return self.searched_to >= stage and time.time() - self.attempted_at < 90
 
-    @classmethod
-    def merge(cls, previous: Self | None, rows: list[Source], expanded: bool) -> Self:
-        # Сохраняем порядок первой страницы, даже если изменились теги того же файла.
-        unique: dict[str, Source] = {}
-        documents: set[int] = set()
-        for row in [*(previous.rows if previous else ()), *rows]:
-            if row.key in unique or (row.document_id and row.document_id in documents):
-                continue
-            documents.add(row.document_id)
-            unique[row.key] = row
-            if len(unique) == RESULT_LIMIT:
-                break
-        return cls(expanded=expanded, rows=list(unique.values()))
+
+def unique_sources(rows: list[Source]) -> list[Source]:
+    """Сохраняем порядок и отсекаем копии с другими тегами до среза страницы."""
+    unique: dict[str, Source] = {}
+    documents: set[int] = set()
+    for row in rows:
+        key = row.key
+        if key in unique or (row.document_id and row.document_id in documents):
+            continue
+        documents.add(row.document_id)
+        unique[key] = row
+    return list(unique.values())

@@ -26,14 +26,15 @@ from app.domain.music.search import (
     exact_song,
     fold,
     related_song,
-    specific_song,
     title_match,
 )
 from app.domain.music.track import track_key
 from app.infrastructure.cache.music_index import music_index
 from app.infrastructure.cache.music_queue import search_queue
-from app.infrastructure.cache.music_search import SearchPage, recent_titles
+from app.infrastructure.cache.music_search import SearchPage, recent_titles, unique_sources
 from app.infrastructure.telegram.live_music import (
+    RESULT_LIMIT,
+    SearchGoal,
     Source,
     TransferError,
     discard_copy,
@@ -74,34 +75,44 @@ async def search(
     if not await limiter.hit(f"source_read:{user.telegram_id}", 15, 60):
         raise HTTPException(429, "too_many_requests", headers={"Retry-After": "60"})
     local = await music.search(query, 50, 0)
-    if any(specific_song(query, t.performer, t.title) for t in local):
-        return SearchResult(items=[]) if status else []
     await session.commit()
     local_keys = {track_key(t.performer, t.title) for t in local}
+    local_matches = {
+        track_key(t.performer, t.title) for t in local if related_song(query, t.performer, t.title)
+    }
+    # limit — сколько осталось до общей цели после выдачи локальных результатов.
+    stage = 10 if not more else (30 if len(local_matches) + limit <= 30 else 50)
     cached = await SearchPage.load(redis, query)
     page = cached if cached and cached.fresh else None
     recent = [row for row in recent_titles.matches(query) if row.key not in local_keys]
-    if recent:
-        page = SearchPage.merge(page, recent, bool(page and page.expanded))
-
     indexed: list[Source] = []
-    if page is None or len(page.visible(local_keys)) < limit:
-        known = local_keys | {r.key for r in page.rows if not r.indexed} if page else local_keys
-        candidates = [r for r in await music_index.lookup(query) if r.key not in known]
-        needed = limit - (len(page.visible(local_keys)) if page else 0)
+
+    def combined(current: SearchPage | None) -> list[Source]:
+        base = current.visible(local_keys) if current else []
+        return unique_sources([*base, *recent, *indexed])
+
+    def remaining(rows: list[Source]) -> int:
+        return limit - sum(related_song(query, r.performer, r.title) for r in rows)
+
+    known = combined(page)
+    needed = remaining(known)
+    if needed > 0:
+        seen = local_keys | {row.key for row in known}
+        candidates = [r for r in await music_index.lookup(query) if r.key not in seen]
         indexed, removed = await index_verifier.check(candidates[:needed + 6], needed)
         await music_index.discard_many(removed)
-    if indexed:
-        combined = SearchPage.merge(page, indexed, bool(page and page.expanded))
-        enough = len(combined.visible(local_keys)) >= limit
-        if enough or (not more and any(exact_song(query, r.performer, r.title) for r in indexed)):
-            page = combined
+        if indexed:
+            known = unique_sources([*known, *indexed])
+            needed = remaining(known)
 
     async def refresh() -> SearchPage | None:
-        # Пока ждали своей очереди, другая страница могла заполнить общий кеш.
+        # Повторная проверка после ожидания общей очереди.
         current = await SearchPage.load(redis, query)
-        if current and current.fresh and not current.needs_more(local_keys, limit, more):
-            return current
+        previous = current if current and current.fresh else None
+        found = combined(previous)
+        missing = remaining(found)
+        if missing <= 0 or (previous and previous.attempted(stage)):
+            return previous
         if live.retry_after or not await limiter.hit("source_live:global", 20, 60):
             return None
         artist = artist_hint(query, [track.performer for track in local])
@@ -109,40 +120,48 @@ async def search(
             artist = next((
                 t.performer for t in local if title_match(query, t.performer, t.title)
             ), "")
-        previous = current if current and current.fresh else None
-        if recent:
-            previous = SearchPage.merge(previous, recent, False)
+        goal = SearchGoal(
+            missing, frozenset(local_keys | {r.key for r in found}),
+            frozenset(r.document_id for r in found if r.document_id),
+        )
         rows = await live.search(
-            query, expanded=more, resume=bool(current and current.fresh), artist=artist,
+            query, expanded=more, resume=bool(previous and previous.searched_to),
+            artist=artist, goal=goal,
         )
         if rows is None:
             return None
         recent_titles.remember(rows)
-        updated = SearchPage.merge(previous, rows, more and not live.retry_after)
+        # Индекс не попадает в долгий кеш: ему нужна отдельная проверка через 5 минут.
+        earlier = previous.visible(local_keys) if previous else []
+        merged = unique_sources([*earlier, *rows])
+        matches = [r for r in merged if related_song(query, r.performer, r.title)]
+        updated = SearchPage(
+            rows=(matches or merged)[:RESULT_LIMIT],
+            searched_to=stage if not live.retry_after else 0,
+        )
+        # Добор не должен бесконечно продлевать свежесть исходной страницы.
+        if previous and earlier:
+            updated.refreshed = previous.refreshed
         await updated.store(redis, query)
         return updated
 
     retry_after = 0
-    if page is None or page.needs_more(local_keys, limit, more):
-        updated = await search_queue.run(query, more, refresh)
+    if needed > 0 and not (page and page.attempted(stage)):
+        updated = await search_queue.run(query, stage, refresh)
         if updated is None:
             page = page or cached
             retry_after = live.retry_after or 6
         else:
             page = updated
-            if more and not updated.expanded:
-                retry_after = live.retry_after
-    if not page:
-        page = SearchPage(expanded=False, rows=[])
-
-    if indexed:
-        page = SearchPage.merge(page, indexed, page.expanded)
-    visible = page.visible(local_keys)
+            retry_after = live.retry_after
+        known = combined(page)
+    visible = known
     strong = [row for row in visible if related_song(query, row.performer, row.title)]
+    strong.sort(key=lambda row: not exact_song(query, row.performer, row.title))
     # Не смешиваем частичную выдачу с полными совпадениями из предыдущих страниц.
     if strong:
         visible = strong
-    elif any(related_song(query, t.performer, t.title) for t in local):
+    elif local_matches:
         visible = []
     hits = []
     async with redis.pipeline(transaction=False) as pipe:

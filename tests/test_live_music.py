@@ -168,6 +168,7 @@ async def test_rank_catalog_and_expand_on_near_match():
                 ("Kazybek Kuraiysh", "Таптым-Ау Сені"),
                 ("Kairat Nurtas", "Сені сүйем"),
                 ("Kairat Nurtas", "Сені сүйем (Remix)"),
+                ("KAIRAT NURTAS", "Сені сүйем!"),
             ],
             1,
         )
@@ -200,6 +201,7 @@ async def test_more_channels_and_no_early_stop_on_inexact_hit():
             visited.append(peer.id)
             if len(visited) == 8:
                 _, exact = sample()
+                exact.audio.id = 1001
                 exact.file.performer = "Ed Sheeran"
                 exact.file.title = "Shape of You"
                 yield exact
@@ -407,15 +409,15 @@ async def test_bounded_channel_lookup():
     assert len(visited) == 16
 
 
-async def test_exact_global_result_skips_channel_requests():
+async def test_exact_global_result_still_checks_channels():
     ch, msg = sample()
     msg.file.title = "Ауру (Official Audio)"
     worker = tg.LiveSearch()
-    worker.client = AsyncMock(return_value=SimpleNamespace(chats=[ch], messages=[msg]))
+    worker.client = AsyncMock(return_value=SimpleNamespace(chats=[ch], messages=[msg], results=[]))
+    worker.client.get_entity.side_effect = ValueError("missing")
     rows = await worker.find("Қайрат Нұртас Ауру")
     assert len(rows) == 1
-    worker.client.assert_awaited_once()
-    worker.client.get_entity.assert_not_called()
+    assert 0 < worker.client.get_entity.await_count <= tg.CHANNEL_LIMIT
 
 
 def test_original_credit_order():
@@ -431,9 +433,14 @@ async def test_alternate_spelling_with_m4a_and_no_file_download():
 
     class Client:
         async def __call__(self, request):
+            if not hasattr(request, "broadcasts_only"):
+                return SimpleNamespace(chats=[], results=[])
             queries.append((request.q, request.limit))
             matches = [msg] if request.q.startswith("Люся") else []
             return SimpleNamespace(chats=[ch], messages=matches)
+
+        async def get_entity(self, handle):
+            raise ValueError("missing")
 
     worker = tg.LiveSearch()
     worker.client = Client()
@@ -474,9 +481,9 @@ async def test_artist_search_pages_reuse_cache_without_duplicates(monkeypatch, q
         hits = await api.search(*args, limit=count, more=count > 9)
         assert [hit.title for hit in hits] == [row.title for row in rows[:count]]
         assert lookup.await_count == (1 if count == 9 else 2)
-    assert lookup.await_args.kwargs == {
-        "expanded": True, "resume": True, "artist": artist,
-    }
+    options = lookup.await_args.kwargs
+    assert options["expanded"] and options["resume"] and options["artist"] == artist
+    assert options["goal"].needed == 20
     await redis.aclose()
 
 
@@ -527,11 +534,11 @@ async def test_title_after_artist_search_reuses_recent_song(monkeypatch):
     await api.search(*args, "Kendrick", user)
     hits = await api.search(*args, "N95", User(43))
     assert [hit.title for hit in hits] == ["N95"]
-    lookup.assert_awaited_once()
+    assert lookup.await_count == 2 and lookup.await_args.kwargs["goal"].needed == 9
     assert not await redis.get(f"qm:hit:42:{hits[0].id}")
     music.search.return_value = [item]
     assert not await api.search(*args, "Kendrick Lamar - N95", user)
-    lookup.assert_awaited_once()
+    assert lookup.await_count == 3
     await redis.aclose()
 
 
@@ -639,7 +646,7 @@ async def test_bounded_fifo_and_cancelled_subscriber():
     queue = SearchQueue(capacity=3, max_clients=4)
     release = asyncio.Event()
     order = []
-    page = SearchPage(expanded=False, rows=[source()])
+    page = SearchPage(rows=[source()])
 
     async def fetch(name):
         order.append(name)
@@ -700,7 +707,7 @@ async def test_cooldown_serves_stale_without_caching_outage(monkeypatch):
     music = AsyncMock()
     music.search.return_value = []
     args = AsyncMock(), AsyncMock(), redis, music
-    stale = SearchPage(expanded=False, rows=[source()], refreshed=time.time() - 1900)
+    stale = SearchPage(rows=[source()], refreshed=time.time() - 1900)
     await stale.store(redis, "old")
     lookup = AsyncMock(return_value=[])
     monkeypatch.setattr(api.live, "search", lookup)
@@ -793,7 +800,7 @@ async def test_global_budget_only_applies_to_cache_misses(monkeypatch):
     args = AsyncMock(), limiter, redis, music
     lookup = AsyncMock()
     monkeypatch.setattr(api.live, "search", lookup)
-    await api.SearchPage(expanded=True, rows=[source()]).store(redis, "cached")
+    await api.SearchPage(searched_to=50, rows=[source()]).store(redis, "cached")
     assert len(await api.search(*args, "cached", User(1))) == 1
     assert limiter.hit.await_count == 1
     result = await api.search(*args, "uncached", User(2), status=True)
@@ -932,7 +939,7 @@ async def test_verified_title_and_phrase_search_stay_in_budget():
     worker = tg.LiveSearch()
     worker.client = Client()
     rows = await worker.find("ARO – Қимастық жыры")
-    assert len(calls) == 2 and len(rows) == 1
+    assert 2 < len(calls) <= tg.CHANNEL_LIMIT and len(rows) == 1
     calls.clear()
     rows = await worker.find("Ұмытпа сені жоқ")
     assert len(calls) <= tg.CHANNEL_LIMIT
@@ -961,3 +968,66 @@ async def test_phrase_suggestions_are_replaced_by_full_hits(monkeypatch):
     full = await api.search(*args, more=True)
     assert len(full) == 1 and not full[0].suggestion and full[0].title == query
     await redis.aclose()
+
+
+@pytest.mark.parametrize("query", ["Band", "Melody", "Band — Melody"])
+async def test_sparse_cache_and_index_fill_each_stage(monkeypatch, query):
+    from app.infrastructure.cache.music_search import RecentTitles
+
+    redis = FakeRedis(decode_responses=True)
+    music = AsyncMock()
+    music.search.return_value = [SimpleNamespace(performer="Band", title="Melody")]
+    args = AsyncMock(), AsyncMock(), redis, music, query, User(42)
+    rows = [
+        source().model_copy(update={
+            "performer": "Band", "title": f"Melody (Live {i})", "document_id": i,
+        }) for i in range(1, 50)
+    ]
+    page = api.SearchPage(rows=rows[:1])
+    await page.store(redis, query)
+    monkeypatch.setattr(api, "recent_titles", RecentTitles())
+    monkeypatch.setattr(api.music_index, "lookup", AsyncMock(return_value=rows[:2]))
+    monkeypatch.setattr(api.index_verifier, "check", AsyncMock(return_value=(rows[1:2], [])))
+    lookup = AsyncMock(side_effect=[rows[2:9], rows[9:29], rows[29:49]])
+    monkeypatch.setattr(tg.live, "search", lookup)
+    for count in (9, 9, 29, 49, 49):
+        hits = await api.search(*args, limit=count, more=count > 9)
+        assert len({h.title for h in hits}) == len(hits) == count
+    goals = [call.kwargs["goal"] for call in lookup.await_args_list]
+    assert [goal.needed for goal in goals] == [7, 20, 20]
+    assert goals[0].documents == {1, 2}
+    stored = await api.SearchPage.load(redis, query)
+    assert stored.refreshed == page.refreshed and stored.attempted(50)
+    assert rows[1].key not in {r.key for r in stored.rows}
+    await redis.aclose()
+
+
+async def test_full_page_does_not_wait_for_slow_channel():
+    import asyncio
+
+    ch, song = sample()
+    cancelled = asyncio.Event()
+    started = asyncio.Event()
+
+    class Client:
+        async def __call__(self, request):
+            return SimpleNamespace(messages=[], results=[], chats=[])
+
+        async def get_entity(self, handle):
+            return ch
+
+        async def iter_messages(self, peer, **kwargs):
+            if not started.is_set():
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+            yield song
+
+    worker = tg.LiveSearch()
+    worker.client = Client()
+    async with asyncio.timeout(0.5):
+        rows = await worker.find("Ауру", goal=tg.SearchGoal(1))
+    assert rows and cancelled.is_set()

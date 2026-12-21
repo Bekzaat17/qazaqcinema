@@ -110,7 +110,7 @@ def verifier_for(monkeypatch):
     return verifier, msg
 
 
-async def test_index_verifies_exact_hit_without_live_search(index, monkeypatch):
+async def test_index_verifies_exact_hit_and_completes_page(index, monkeypatch):
     verifier, msg = verifier_for(monkeypatch)
     msg.file.performer, msg.file.title = "ORDA", "Белгісіз Жан"
     monkeypatch.setattr(api, "music_index", index)
@@ -127,10 +127,11 @@ async def test_index_verifies_exact_hit_without_live_search(index, monkeypatch):
         assert len(hits) == 1 and hits[0].performer == "ORDA"
         assert await redis.exists(f"qm:hit:44:{hits[0].id}")
         assert not await redis.exists(f"qm:hit:45:{hits[0].id}")
-        search.assert_not_awaited()
+        search.assert_awaited_once()
+        assert search.await_args.kwargs["goal"].needed == 9
         verifier.worker.client.get_messages.assert_awaited_once()
         await api.search(*args, "Белгисиз жан", User(44), more=True)
-        search.assert_awaited_once()
+        assert search.await_count == 2
 
 
 async def test_background_scan_skips_busy_and_obeys_floodwait():

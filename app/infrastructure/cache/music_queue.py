@@ -16,12 +16,12 @@ class SearchQueue:
         self._wait = wait
         self._clients = 0
         self._lock = asyncio.Lock()
-        self._pending: dict[tuple[str, bool], asyncio.Future[SearchPage | None]] = {}
+        self._pending: dict[tuple[str, int], asyncio.Future[SearchPage | None]] = {}
 
     async def run(
-        self, query: str, more: bool, refresh: Refresh,
+        self, query: str, stage: int, refresh: Refresh,
     ) -> SearchPage | None:
-        key = (query.casefold(), more)
+        key = (query.casefold(), stage)
         if self._clients >= self._max_clients:
             return None
         self._clients += 1
@@ -35,7 +35,7 @@ class SearchQueue:
         finally:
             self._clients -= 1
 
-    async def _lead(self, key: tuple[str, bool], refresh: Refresh) -> SearchPage | None:
+    async def _lead(self, key: tuple[str, int], refresh: Refresh) -> SearchPage | None:
         result: asyncio.Future[SearchPage | None] = asyncio.get_running_loop().create_future()
         self._pending[key] = result
         page = None

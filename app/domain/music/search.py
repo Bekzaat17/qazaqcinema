@@ -114,6 +114,7 @@ def song_parts(performer: str, title: str) -> tuple[str, str]:
     return artist, song
 
 
+@lru_cache(maxsize=2048)
 def exact_song(query: str, performer: str, title: str) -> bool:
     """Знаки и пробелы могут отличаться, но версии и состав должны совпасть."""
     q = match_text(query).replace(" ", "")
@@ -152,6 +153,7 @@ def specific_song(query: str, performer: str, title: str) -> bool:
     return exact_song(query, performer, title) and not title_match(query, performer, title)
 
 
+@lru_cache(maxsize=2048)
 def related_song(query: str, performer: str, title: str) -> bool:
     """Разрешаем перестановку слов и разные пробелы для выдачи похожих треков."""
     if exact_song(query, performer, title):

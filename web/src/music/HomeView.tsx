@@ -28,7 +28,7 @@ interface HomeViewProps {
   onAdd: () => void;
 }
 
-const DEBOUNCE_MS = 350;
+const DEBOUNCE_MS = 200;
 const SHELF_SHOWN = 4;
 
 function useTrackSearch(query: string) {
@@ -39,16 +39,16 @@ function useTrackSearch(query: string) {
       setResults(null);
       return;
     }
-    let alive = true;
+    const controller = new AbortController();
     setResults(null);
     const timer = setTimeout(() => {
-      musicApi.tracks({ q: text, limit: 50 }).then(
-        (found) => alive && setResults(found),
-        () => alive && setResults("error"),
+      musicApi.tracks({ q: text, limit: 50 }, controller.signal).then(
+        (found) => !controller.signal.aborted && setResults(found),
+        () => !controller.signal.aborted && setResults("error"),
       );
     }, DEBOUNCE_MS);
     return () => {
-      alive = false;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [query]);

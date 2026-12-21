@@ -95,13 +95,13 @@ const body = (method: string, data: unknown): RequestInit => ({
 
 export const musicApi = {
   home: () => request<MusicHome>(`${BASE}/home`),
-  tracks: (params: { q?: string; sort?: "new" | "popular"; offset?: number; limit?: number }) => {
+  tracks: (params: { q?: string; sort?: "new" | "popular"; offset?: number; limit?: number }, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (params.q) query.set("q", params.q);
     if (params.sort) query.set("sort", params.sort);
     query.set("offset", String(params.offset ?? 0));
     query.set("limit", String(params.limit ?? 30));
-    return request<Track[]>(`${BASE}/tracks?${query}`);
+    return request<Track[]>(`${BASE}/tracks?${query}`, { signal });
   },
   external: (query: string, signal: AbortSignal, limit: number, more: boolean) =>
     request<SongHit[] | { items: SongHit[]; retry_after: number }>(

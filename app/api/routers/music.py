@@ -53,6 +53,7 @@ from app.domain.entities.user import User
 from app.domain.music.collections import get_collection
 from app.domain.music.search import exact_song, related_song, specific_song
 from app.domain.music.seo import artist_key_from_slug, artist_slug
+from app.domain.music.track import track_key
 from app.domain.music.wave import Station
 
 # Лимиты — данные. Чтение щедрое: за одной вышкой (CGNAT) сидят сотни людей.
@@ -120,7 +121,13 @@ async def list_tracks(
         row.exact_match = exact_song(q, row.performer, row.title)
         row.specific_match = specific_song(q, row.performer, row.title)
         row.suggestion = bool(q) and not related_song(q, row.performer, row.title)
-    return sorted(rows, key=lambda t: (t.suggestion, not t.exact_match))
+    rows.sort(key=lambda t: (t.suggestion, not t.exact_match))
+    if not q.strip():
+        return rows
+    unique: dict[str, SearchTrackOut] = {}
+    for row in rows:
+        unique.setdefault(track_key(row.performer, row.title), row)
+    return list(unique.values())
 
 
 @router.get("/tracks/{track_id}", response_model=TrackOut, dependencies=[_read])

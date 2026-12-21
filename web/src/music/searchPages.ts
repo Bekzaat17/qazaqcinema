@@ -4,14 +4,14 @@ export const FIRST_PAGE = 10;
 export const PAGE_STEP = 20;
 const MAX_RESULTS = 50;
 
-export function searchPage(query: string, local: Track[], limit: number, exhausted: boolean) {
-  const external = query.length >= 3 && query.length <= 120 && !local.some(t => t.specific_match);
+export function searchPage(query: string, local: Track[], limit: number) {
+  const external = query.length >= 3 && query.length <= 120;
   const matches = local.filter(t => !t.suggestion);
   const suggestions = matches.length ? [] : local.slice(0, FIRST_PAGE);
   return {
     matches, suggestions, external,
     needed: external ? Math.max(0, limit - matches.length) : 0,
-    more: limit < MAX_RESULTS && (matches.length > limit || (external && !exhausted)),
+    more: limit < MAX_RESULTS && (matches.length > limit || external),
   };
 }
 

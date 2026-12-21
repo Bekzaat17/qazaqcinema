@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 
 from app.domain.music.search import fold
 
@@ -150,6 +151,7 @@ def search_key(text: str) -> str:
     return fold(text)
 
 
+@lru_cache(maxsize=4096)
 def track_key(performer: str, title: str) -> str:
     """Поисковый ключ трека — исполнитель и название одной строкой."""
     return fold(f"{performer} {title}")

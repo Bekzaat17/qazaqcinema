@@ -23,8 +23,7 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
   const [limit, setLimit] = useState(FIRST_PAGE);
   const [hits, setHits] = useState<SongHit[]>([]);
 
-  const [exhausted, setExhausted] = useState(false);
-  const { matches, suggestions, external, needed, more } = searchPage(query, local, limit, exhausted);
+  const { matches, suggestions, external, needed, more } = searchPage(query, local, limit);
   const [loading, setLoading] = useState(needed > 0);
   const [saved, setSaved] = useState<Record<string, Track>>({});
   const [pending, setPending] = useState("");
@@ -50,7 +49,6 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
           if (abort.signal.aborted) return;
           setHits(prev => mergeHits(prev, items, needed));
           const plan = retryPlan(retry_after, repeated);
-          setExhausted(!retry_after && limit > FIRST_PAGE && items.length < needed);
           if (plan) {
             setPause("waiting");
             timer = setTimeout(() => {
@@ -70,7 +68,7 @@ export default function ExternalSongs({ query, local, busy, onMore, onSend, onRe
         },
       );
     }
-    timer = setTimeout(() => load(false), limit === FIRST_PAGE ? 250 : 0);
+    timer = setTimeout(() => load(false), limit === FIRST_PAGE ? 120 : 0);
     return () => { clearTimeout(timer); abort.abort(); };
   }, [query, retry, needed, limit]);
 
