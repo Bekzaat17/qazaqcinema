@@ -159,6 +159,8 @@ def related_song(query: str, performer: str, title: str) -> bool:
     key = " ".join(song_parts(performer, title))
     terms = match_text(query).split()
     tokens = key.split()
+    if len(terms) == 1 and terms[0].isdecimal():
+        return terms[0] in tokens
     if len(terms) == 1 and len(terms[0]) == 3:
         # ARO не должен совпадать с Aaron и Dzharo.
         return terms[0] in tokens
@@ -170,13 +172,18 @@ def related_song(query: str, performer: str, title: str) -> bool:
 
 def artist_hint(query: str, performers: list[str]) -> str:
     """Раскрываем только однозначное имя из локальной выдачи, без сетевых запросов."""
-    words = match_text(query).split()
-    if not words:
+    prefix = match_text(query)
+    if not prefix or prefix.isdecimal():
         return ""
-    matches = {
-        name for name in performers if match_text(name).split()[:len(words)] == words
-    }
-    return next(iter(matches)) if len(matches) == 1 else ""
+    matches: dict[str, str] = {}
+    for performer in performers:
+        primary = re.split(r"(?i)\s+(?:&|feat\.?|ft\.?|×)\s+|,\s+", performer, maxsplit=1)[0]
+        name = match_text(primary)
+        if name == prefix or name.startswith(prefix + " ") or (
+            len(prefix) >= 4 and name.startswith(prefix)
+        ):
+            matches.setdefault(name, primary)
+    return next(iter(matches.values())) if len(matches) == 1 else ""
 
 
 def request_keys(performer: str, title: str) -> set[str]:
@@ -200,3 +207,25 @@ def title_keyword(query: str) -> str:
         return ""
     word = max(terms, key=len)
     return word if len(word) >= 5 and word.isalpha() else ""
+
+
+def telegram_spelling(term: str) -> str | None:
+    """Второй буквальный ключ для каналов. Запрос и ключи БД не меняются."""
+    word = term.casefold()
+    if len(word) < 3:
+        return None
+    if re.search("[а-яәғқңөұүһі]", word):
+        other = word.replace("и", "і").replace("i", "і")
+        if other == word:
+            other = word.replace("і", "и")
+        return other if other != word and match_text(other) == match_text(word) else None
+    if not re.fullmatch("[a-z]+", word):
+        return None
+    # Обратная транслитерация — только для запасной попытки в казахских каналах.
+    translit = word.replace("zh", "ж").replace("sh", "ш").replace("ch", "ч")
+    other = translit.translate(str.maketrans(
+        "abdefghijklmnoprstuvyzq", "абдефгһіжклмнопрстувызқ",
+    ))
+    if re.search("[a-z]", other) or match_text(other) != match_text(word):
+        return None
+    return other

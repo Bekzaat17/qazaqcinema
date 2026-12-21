@@ -21,8 +21,16 @@ from app.application.services.music_catalog_service import IngestOutcome, MusicC
 from app.application.services.music_library_service import MusicLibraryService
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
-from app.domain.music.search import artist_hint, fold, related_song, specific_song, title_match
+from app.domain.music.search import (
+    artist_hint,
+    exact_song,
+    fold,
+    related_song,
+    specific_song,
+    title_match,
+)
 from app.domain.music.track import track_key
+from app.infrastructure.cache.music_index import music_index
 from app.infrastructure.cache.music_queue import search_queue
 from app.infrastructure.cache.music_search import SearchPage, recent_titles
 from app.infrastructure.telegram.live_music import (
@@ -74,6 +82,15 @@ async def search(
     if recent:
         page = SearchPage.merge(page, recent, bool(page and page.expanded))
 
+    indexed: list[Source] = []
+    if page is None or len(page.visible(local_keys)) < limit:
+        indexed = [r for r in await music_index.lookup(query) if r.key not in local_keys]
+    if indexed:
+        combined = SearchPage.merge(page, indexed, bool(page and page.expanded))
+        enough = len(combined.visible(local_keys)) >= limit
+        if enough or (not more and any(exact_song(query, r.performer, r.title) for r in indexed)):
+            page = combined
+
     async def refresh() -> SearchPage | None:
         # Пока ждали своей очереди, другая страница могла заполнить общий кеш.
         current = await SearchPage.load(redis, query)
@@ -112,6 +129,8 @@ async def search(
     if not page:
         page = SearchPage(expanded=False, rows=[])
 
+    if indexed:
+        page = SearchPage.merge(page, indexed, page.expanded)
     visible = page.visible(local_keys)
     strong = [row for row in visible if related_song(query, row.performer, row.title)]
     # Не смешиваем частичную выдачу с полными совпадениями из предыдущих страниц.
@@ -175,6 +194,8 @@ async def add(
         logging.getLogger(__name__).warning("Bot API при импорте (%s)", type(exc).__name__)
         raise HTTPException(503, "telegram_unavailable") from exc
     if not imported:
+        if source.indexed:
+            await music_index.discard(source)
         raise HTTPException(410, "source_changed")
     upload, post_id = imported
     result = await music.ingest(upload, user.telegram_id, now, archive_id=post_id)

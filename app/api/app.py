@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from dishka import AsyncContainer
@@ -29,8 +30,10 @@ from app.api.routers import (
     support,
 )
 from app.config.settings import load_config
+from app.infrastructure.cache.music_index import music_index
 from app.infrastructure.di.providers import build_container
 from app.infrastructure.telegram.live_music import live
+from app.infrastructure.telegram.music_night import maintain_index
 
 _log = logging.getLogger("qazaqcinema.api")
 
@@ -48,9 +51,15 @@ async def _ping_redis(container: AsyncContainer) -> None:
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     await _ping_redis(app.state.dishka_container)
-    yield
-    await live.close()
-    await app.state.dishka_container.close()
+    task = asyncio.create_task(maintain_index(music_index, live), name="music_index")
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        await live.close()
+        await app.state.dishka_container.close()
 
 
 def create_app(container: AsyncContainer | None = None) -> FastAPI:

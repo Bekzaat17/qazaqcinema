@@ -373,13 +373,13 @@ def test_rotating_channels():
     assert tg.fallback_handles("Мияги Minor")[0] == "miyagi_black"
     channels = (*tg.KZ_CHANNELS, *tg.OTHER_CHANNELS, *tg.FOCUSED_CHANNELS)
     handles = {handle.lower() for handle in channels}
-    assert len(channels) == len(handles) == 68
+    assert len(channels) == len(handles) == 70
     for artist, group in tg.ARTIST_CHANNELS:
         assert set(group) <= handles
         assert tg.fallback_handles(artist)[0] == group[0]
     for query in ("Жол", "Қаракесек", "Miyagi", "Arctic Monkeys"):
         selection = tg.fallback_handles(query)
-        assert set(selection) == handles and len(selection) == 68
+        assert set(selection) == handles and len(selection) == 70
     assert tg.fallback_handles("Жол") != tg.fallback_handles("Алматы")
 
 

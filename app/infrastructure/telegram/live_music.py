@@ -23,11 +23,13 @@ from pydantic import BaseModel
 
 from app.domain.music.discovery import alternate_query, supported_audio
 from app.domain.music.search import (
+    artist_hint,
     exact_song,
     match_text,
     related_song,
     short_title_variant,
     specific_song,
+    telegram_spelling,
     title_keyword,
 )
 from app.domain.music.track import UNKNOWN_PERFORMER, UNTITLED, AudioUpload, track_key, track_name
@@ -41,7 +43,7 @@ KZ_CHANNELS = (
     "livemusickz", "livemusickz2", "kazaksha_muzykalar_ander8", "kazamusic2026", "anderqm",
     "elita_music_kz", "kzmp3_kz", "muzikalar_kazaksha", "aidosik_music", "kazakhmusickz",
     "nkkzcar", "kazakhhhhhh011", "musik_kz17", "kz_auen", "qazaqsh", "baqyt_qushagynda",
-    "vipkazakhi_017", "hit_kz",
+    "vipkazakhi_017", "hit_kz", "music909mu", "kalifarniya_kz",
 )
 OTHER_CHANNELS = (
     "muzzz_love", "top_muzyaka", "muzukarussia", "livemusicrus", "muzykatg", "oldrussianraps",
@@ -60,6 +62,8 @@ FOCUSED_CHANNELS = (
     "kayratnur", "kairatnurtasmyz", "muzykalar_kazaksha_ander9", "lyrics_music_kz",
 )
 ARTIST_CHANNELS = (
+    ("Орда", ("music909mu", "aidosik_music")),
+    ("Kalifarniya", ("kalifarniya_kz", "livemusickz")),
     ("ARO", ("lyrics_music_kz", "vipkazakhi_017", "anderqm")),
     ("Қайрат Нұртас", ("kazamusic2026", "kz_auen", "kayratnur", "kairatnurtasmyz")),
     ("Kendrick Lamar", ("kendricklamarmusics", "kendricklamaralbom", "kendricklamarlovers")),
@@ -100,7 +104,8 @@ def fallback_handles(query: str) -> list[str]:
     # Не обходить весь пул подряд. Каналы обеих групп попадают в начало очереди.
     first: tuple[str, ...] = KZ_CHANNELS
     second: tuple[str, ...] = OTHER_CHANNELS
-    if query.isascii():
+    english = query.isascii() and any(c.isalpha() for c in query)
+    if english:
         first, second = second, first
     # Оставляем опорные каналы, остальные меняем с запросом.
     normalized = match_text(query)
@@ -118,9 +123,30 @@ def fallback_handles(query: str) -> list[str]:
     # Сохраняем места для крупных музыкальных каналов нужного алфавита.
     anchors = (
         ["popularity_english_songs", "kendricklamarmusics", "english_songs0"]
-        if query.isascii() else ["hit_kz", "kazakhmusickz", "kayratnur", "kairatnurtasmyz"]
+        if english else ["hit_kz", "kazakhmusickz", "music909mu", "kayratnur", "kairatnurtasmyz"]
     )
+    if normalized.replace(" ", "").isdigit():
+        # Цифры не указывают на язык. Не тратим весь бюджет на зарубежные каналы.
+        anchors = [
+            "kalifarniya_kz", "popularity_english_songs", "livemusickz",
+            "english_songs0", "hit_kz", "muzzz_love", "kazakhmusickz",
+        ]
     return list(dict.fromkeys(preferred + anchors + pool[:4] + rotated + list(FOCUSED_CHANNELS)))
+
+
+def alternate_scans(
+    artists: dict[str, tuple[str, ...]], term: str,
+) -> list[tuple[str, str | None]]:
+    """До четырёх мест в бюджете на поиск по артисту и другому написанию."""
+    retries: list[tuple[str, str | None]] = []
+    for label, handles in ARTIST_CHANNELS:
+        if match_text(label) in artists:
+            retries.extend((name, label) for name in handles[:2])
+    if spelling := telegram_spelling(term):
+        retries.extend((name, spelling) for name in (
+            "music909mu", "hit_kz", "kazakhmusickz", "livemusickz",
+        ))
+    return retries[:4]
 
 
 class Source(BaseModel):
@@ -128,6 +154,7 @@ class Source(BaseModel):
     channel_id: int
     post_id: int
     document_id: int = 0
+    indexed: bool = False
     performer: str
     title: str
     duration_sec: int
@@ -260,6 +287,9 @@ class LiveSearch:
 
         hits: dict[str, Source] = {}
         suggestions: dict[str, Source] = {}
+        if not artist:
+            artist = artist_hint(query, [label for label, _ in ARTIST_CHANNELS])
+        by_artist = bool(artist) and match_text(artist).startswith(match_text(query))
         keyword = "" if artist or artist_channels(query) else title_keyword(query)
 
         def collect(row: Source) -> None:
@@ -288,6 +318,9 @@ class LiveSearch:
         # больше трёх запросов до обхода и 45 сообщений общего поиска.
         short = short_title_variant(query)
         alternate = alternate_query(query) or (short if not artist else None)
+        if by_artist and not (match_text(artist) + " ").startswith(match_text(query) + " "):
+            # Telegram не всегда индексирует префиксы. Раскрываем только однозначное имя.
+            alternate = artist
         variants = [(query, 30), (alternate, 15)] if alternate else [(query, 45)]
         # Результаты общего поиска уже сохранены в кеше первой страницы.
         for text, limit in ([] if resume else variants):
@@ -325,15 +358,19 @@ class LiveSearch:
         artist_words = {word for artist in artists for word in artist.split()}
         title_words = [word for word in parts if match_text(word) not in artist_words]
         title_term = max(title_words, key=len, default=term)
+        if by_artist:
+            term = title_term = artist
         channels: dict[str, Any] = {}
-        phrases = (query, term) if not alternate else (query.split(" — ")[0],)
+        phrases: tuple[str, ...] = (query, term) if not alternate else (query.split(" — ")[0],)
         # По имени чаще возвращаются фан-чаты. Ищем музыкальные каналы
         # по handle в том же бюджете, даже если слушатель ввёл только имя.
         handle = "".join(re.findall(r"[a-z0-9]+", artist.casefold()))
         if len(handle) >= 4:
-            phrases = (handle + "music", handle)
+            phrases = (handle, handle + "music") if alternate else (handle + "music", handle)
         if alternate and not resume:
             phrases = phrases[:1]
+        if match_text(query).replace(" ", "").isdecimal() and not artist:
+            phrases = ()
         for phrase in dict.fromkeys(phrases):
             if len(channels) >= 6 or time.monotonic() >= deadline:
                 break
@@ -358,8 +395,6 @@ class LiveSearch:
         # Prioritize artist channels from the existing Telegram response.
         # No extra requests or parallel scans for artist searches.
         words = match_text(artist or query).split()
-        query_words = match_text(query).split()
-        by_artist = bool(artist) and words[:len(query_words)] == query_words
         focused = {
             name: ch for name, ch in channels.items()
             if words and all(word in match_text(f"{name} {getattr(ch, 'title', '')}")
@@ -388,7 +423,9 @@ class LiveSearch:
                 needle = spelling or (title_term if username in preferred else term)
                 if username in tags:
                     needle = tags[username]
-                elif by_artist and username in focused:
+                elif by_artist and (username in focused or (
+                    username in preferred and match_text(artist).replace(" ", "") in username
+                )):
                     # В тематических каналах имя часто есть только в тегах аудио.
                     needle = ""
                 async for msg in self.client.iter_messages(
@@ -418,6 +455,8 @@ class LiveSearch:
                 if name in visited and (name + ":alt") not in visited:
                     scans.append((name, short))
         scans.extend((name, None) for name in channels if name not in visited)
+        if not resume and not by_artist and len(parts) > 1 and not tags and title_words:
+            scans[4:4] = alternate_scans(artists, title_term)
         scans = scans[:CHANNEL_LIMIT]
         # Две операции за раз, по истечении бюджета возвращаем уже найденное.
         for i in range(0, len(scans), 2):
@@ -490,7 +529,9 @@ class LiveSearch:
                 if not public_channel(channel) or -(10**12 + channel.id) != row.channel_id:
                     return None
                 original = await self.client.get_messages(channel, ids=row.post_id)
-                if not original or candidate(channel, original, "") != row:
+                if not original or candidate(channel, original, "") != row.model_copy(
+                    update={"indexed": False},
+                ):
                     return None
                 target = await self.archive_channel(archive)
                 # Копируем по ID поста, Telegram сам проверяет запрет пересылки.
@@ -552,7 +593,7 @@ async def import_post(bot: Bot, archive: int, row: Source) -> tuple[AudioUpload,
         if chat.id != row.channel_id or chat.type != "channel" or chat.has_protected_content:
             return None
         stage = "forward_message"
-        if verified:
+        if verified or row.indexed:
             # Сессия сверит Telegram document_id непосредственно перед пересылкой.
             post = await session_copy(bot, archive, row)
             if post is None:

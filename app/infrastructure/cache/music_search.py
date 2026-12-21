@@ -13,7 +13,7 @@ from app.infrastructure.telegram.live_music import RESULT_LIMIT, Source
 
 
 def _key(query: str) -> str:
-    return "qm:query:v7:" + hashlib.sha256(query.casefold().encode()).hexdigest()
+    return "qm:query:v8:" + hashlib.sha256(query.casefold().encode()).hexdigest()
 
 
 class RecentTitles:
