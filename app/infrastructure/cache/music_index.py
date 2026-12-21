@@ -81,18 +81,21 @@ class MusicIndex:
         matches.sort(key=lambda r: (not exact_song(query, r.performer, r.title), len(r.key)))
         return [row.model_copy(update={"indexed": True}) for row in matches[:RESULT_LIMIT]]
 
-    def _discard(self, row: Source) -> None:
+    def _discard(self, rows: list[Source]) -> None:
         with closing(sqlite3.connect(self.path, timeout=0.1)) as db, db:
-            db.execute(
+            db.executemany(
                 "DELETE FROM posts WHERE channel=? AND post=? AND source=?",
-                (row.channel.lower(), row.post_id,
-                 row.model_copy(update={"indexed": False}).model_dump_json()),
+                [(row.channel.lower(), row.post_id,
+                  row.model_copy(update={"indexed": False}).model_dump_json()) for row in rows],
             )
 
     async def discard(self, row: Source) -> None:
-        if self.enabled:
+        await self.discard_many([row])
+
+    async def discard_many(self, rows: list[Source]) -> None:
+        if rows and self.enabled:
             try:
-                await asyncio.to_thread(self._discard, row)
+                await asyncio.to_thread(self._discard, rows)
             except sqlite3.Error:
                 LOG.warning("Не удалось убрать изменённый пост из индекса")
 

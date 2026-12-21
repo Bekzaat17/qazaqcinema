@@ -84,6 +84,8 @@ ARTIST_CHANNELS = (
     ("Kanye West", ("kanye_west_music_nn",)),
 )
 CHANNEL_LIMIT = 16
+PARALLEL = 4
+FIRST_CHANNELS = 6
 RESULT_LIMIT = 50
 
 
@@ -132,6 +134,27 @@ def fallback_handles(query: str) -> list[str]:
             "english_songs0", "hit_kz", "muzzz_love", "kazakhmusickz",
         ]
     return list(dict.fromkeys(preferred + anchors + pool[:4] + rotated + list(FOCUSED_CHANNELS)))
+
+
+def channel_order(query: str, priority: list[str], discovered: list[str]) -> list[str]:
+    """Два места для артиста, остальные делим между разными источниками."""
+    pool = fallback_handles(query)
+    kz = [h for h in pool if h in KZ_CHANNELS]
+    other = [h for h in pool if h in OTHER_CHANNELS]
+    themed = [h for h in pool if h in FOCUSED_CHANNELS]
+    # Для названий без известного артиста одно место меняется вместе с запросом.
+    variant = hashlib.sha256(match_text(query).encode()).digest()[2] % len(FOCUSED_CHANNELS)
+    extra = discovered[:1] or [FOCUSED_CHANNELS[variant]]
+    first = list(dict.fromkeys(priority))[:2]
+    for group in (kz, other, kz, other):
+        first.append(next(name for name in group if name not in first))
+    # Для неизвестного исполнителя берём один тематический и один найденный
+    # канал. Для чисел сохраняем чередование без привязки к алфавиту.
+    if match_text(query).replace(" ", "").isdigit() and not priority:
+        first = pool[:FIRST_CHANNELS]
+    else:
+        first = list(dict.fromkeys(first + extra + themed + pool))[:FIRST_CHANNELS]
+    return list(dict.fromkeys(first + priority + discovered + pool))
 
 
 def alternate_scans(
@@ -234,6 +257,15 @@ class LiveSearch:
     def retry_after(self) -> int:
         return max(0, math.ceil(self.retry_at - time.monotonic()))
 
+    async def peer(self, handle: str) -> Any:
+        expires, ch = self.peers.get(handle, (0.0, None))
+        if expires <= time.monotonic():
+            ch = await self.client.get_entity(handle)
+            if handle not in self.peers and len(self.peers) >= 80:
+                self.peers.pop(next(iter(self.peers)))
+            self.peers[handle] = (time.monotonic() + 300, ch)
+        return ch
+
     async def discover(self, phrase: str) -> list[Any]:
         from telethon.tl.functions.contacts import SearchRequest
 
@@ -298,7 +330,10 @@ class LiveSearch:
             elif keyword and keyword in match_text(row.title).split() and len(suggestions) < 20:
                 suggestions.setdefault(row.key, row)
 
-        deadline = time.monotonic() + 9
+        start = time.monotonic()
+        deadline = start + (9 if expanded else 3)
+        initial = start + (3 if expanded else 0.65)
+        timed_out = False
 
         def complete() -> bool:
             return len(hits) >= (RESULT_LIMIT if expanded else 10) or any(
@@ -324,14 +359,16 @@ class LiveSearch:
         variants = [(query, 30), (alternate, 15)] if alternate else [(query, 45)]
         # Результаты общего поиска уже сохранены в кеше первой страницы.
         for text, limit in ([] if resume else variants):
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= initial:
                 break
             try:
-                result = await self.client(SearchGlobalRequest(
+                request = SearchGlobalRequest(
                     q=text, filter=InputMessagesFilterMusic(), broadcasts_only=True,
                     min_date=None, max_date=None, offset_rate=0, offset_peer=InputPeerEmpty(),
                     offset_id=0, limit=limit,
-                ))
+                )
+                async with asyncio.timeout_at(initial):
+                    result = await self.client(request)
                 peers = {ch.id: ch for ch in result.chats}
                 for msg in result.messages:
                     ch = peers.get(getattr(msg.peer_id, "channel_id", None))
@@ -342,6 +379,9 @@ class LiveSearch:
                     raise
                 self.retry_at = time.monotonic() + exc.seconds
                 return ranked()
+            except TimeoutError:
+                timed_out = True
+                break
             except RPCError:
                 LOG.info("Общий поиск недоступен, пробуем публичные каналы")
                 break
@@ -372,18 +412,23 @@ class LiveSearch:
         if match_text(query).replace(" ", "").isdecimal() and not artist:
             phrases = ()
         for phrase in dict.fromkeys(phrases):
-            if len(channels) >= 6 or time.monotonic() >= deadline:
+            if len(channels) >= FIRST_CHANNELS or time.monotonic() >= initial:
                 break
             try:
-                for ch in await self.discover(phrase):
+                async with asyncio.timeout_at(initial):
+                    found = await self.discover(phrase)
+                for ch in found:
                     channels[ch.username.lower()] = ch
-                    if len(channels) == 6:
+                    if len(channels) == FIRST_CHANNELS:
                         break
             except FloodWaitError as exc:
                 if not hits and not suggestions:
                     raise
                 self.retry_at = time.monotonic() + exc.seconds
                 return ranked()
+            except TimeoutError:
+                timed_out = True
+                break
             except RPCError:
                 continue
 
@@ -392,8 +437,6 @@ class LiveSearch:
             h.lower(): channels.get(h.lower(), h)
             for handles in artists.values() for h in handles
         }
-        # Prioritize artist channels from the existing Telegram response.
-        # No extra requests or parallel scans for artist searches.
         words = match_text(artist or query).split()
         focused = {
             name: ch for name, ch in channels.items()
@@ -402,20 +445,13 @@ class LiveSearch:
         }
         tags = source_terms(query)
         tagged = {name: channels.get(name, name) for name in tags}
-        channels = tagged | preferred | focused | channels
-        for handle in fallback_handles(query):
-            channels.setdefault(handle.lower(), handle)
+        priority = list(tagged | preferred | focused)
+        order = channel_order(query, priority, list(channels))
+        channels = {name: channels.get(name, name) for name in order}
 
         async def scan(peer: Any, spelling: str | None) -> list[Source]:
             try:
-                ch = peer
-                if isinstance(peer, str):
-                    expires, ch = self.peers.get(peer, (0.0, None))
-                    if expires < time.monotonic():
-                        ch = await self.client.get_entity(peer)
-                        if peer not in self.peers and len(self.peers) >= 80:
-                            self.peers.pop(next(iter(self.peers)))
-                        self.peers[peer] = (time.monotonic() + 300, ch)
+                ch = await self.peer(peer) if isinstance(peer, str) else peer
                 if not public_channel(ch):
                     return []
                 rows = []
@@ -437,7 +473,7 @@ class LiveSearch:
                 return rows
             except FloodWaitError:
                 raise
-            except (RPCError, ValueError):
+            except (RPCError, OSError, ValueError):
                 return []
 
         # Не повторяем один и тот же обход при нажатии «Тағы көрсету».
@@ -456,28 +492,33 @@ class LiveSearch:
                     scans.append((name, short))
         scans.extend((name, None) for name in channels if name not in visited)
         if not resume and not by_artist and len(parts) > 1 and not tags and title_words:
-            scans[4:4] = alternate_scans(artists, title_term)
+            scans[FIRST_CHANNELS:FIRST_CHANNELS] = alternate_scans(artists, title_term)
         scans = scans[:CHANNEL_LIMIT]
-        # Две операции за раз, по истечении бюджета возвращаем уже найденное.
-        for i in range(0, len(scans), 2):
-            if complete() or time.monotonic() >= deadline:
-                break
-            if not expanded and i >= 4 and any(
-                exact_song(query, row.performer, row.title)
-                or match_text(query) in match_text(row.performer) for row in hits.values()
-            ):
-                break
-            try:
-                async with asyncio.timeout_at(deadline):
-                    batches = await asyncio.gather(
-                        *(scan(channels[name], spelling) for name, spelling in scans[i:i+2]),
-                        return_exceptions=True,
-                    )
-            except TimeoutError:
-                if not hits and not suggestions:
-                    raise
-                break
-            for (name, spelling), batch in zip(scans[i:i+2], batches, strict=True):
+
+        async def bounded(name: str, spelling: str | None, until: float) -> list[Source]:
+            async with asyncio.timeout_at(until):
+                return await scan(channels[name], spelling)
+
+        # Не блокируем быструю выдачу медленным каналом. При точной привязке
+        # документа сначала достаточно двух проверенных источников.
+        i = 0
+        while i < len(scans) and not complete() and time.monotonic() < deadline:
+            end = min(i + PARALLEL, FIRST_CHANNELS) if i < FIRST_CHANNELS else i + PARALLEL
+            if tags and not i and not resume:
+                end = min(end, len(tags))
+            group = scans[i:end]
+            i = end
+            until = deadline if expanded else min(deadline, time.monotonic() + 0.65)
+            if not expanded and i <= FIRST_CHANNELS:
+                until = min(until, start + 1.5)
+            batches = await asyncio.gather(
+                *(bounded(name, spelling, until) for name, spelling in group),
+                return_exceptions=True,
+            )
+            for (name, spelling), batch in zip(group, batches, strict=True):
+                if isinstance(batch, TimeoutError):
+                    timed_out = True
+                    continue
                 if isinstance(batch, FloodWaitError):
                     self.retry_at = max(self.retry_at, time.monotonic() + batch.seconds)
                 elif isinstance(batch, BaseException):
@@ -490,7 +531,7 @@ class LiveSearch:
                 if not hits and not suggestions:
                     raise RuntimeError("Telegram cooldown")
                 break
-        if not hits and not suggestions and time.monotonic() >= deadline:
+        if not hits and not suggestions and (timed_out or time.monotonic() >= deadline):
             raise TimeoutError
         return ranked()
 

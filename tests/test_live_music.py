@@ -208,7 +208,7 @@ async def test_more_channels_and_no_early_stop_on_inexact_hit():
     search.client = Client()
     rows = await search.find("Shape of You")
     assert [row.title for row in rows] == ["Shape of You", "Shape of You (Cover)"]
-    assert len(visited) == 8
+    assert len(visited) == tg.CHANNEL_LIMIT  # двух результатов для полной страницы мало
 
 
 def session_client(monkeypatch):

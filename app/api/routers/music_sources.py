@@ -40,7 +40,9 @@ from app.infrastructure.telegram.live_music import (
     import_post,
     live,
 )
+from app.infrastructure.telegram.music_availability import IndexVerifier
 
+index_verifier = IndexVerifier(live)
 router = APIRouter(prefix="/api/music/external", tags=["music"], route_class=DishkaRoute)
 
 
@@ -84,7 +86,11 @@ async def search(
 
     indexed: list[Source] = []
     if page is None or len(page.visible(local_keys)) < limit:
-        indexed = [r for r in await music_index.lookup(query) if r.key not in local_keys]
+        known = local_keys | {r.key for r in page.rows if not r.indexed} if page else local_keys
+        candidates = [r for r in await music_index.lookup(query) if r.key not in known]
+        needed = limit - (len(page.visible(local_keys)) if page else 0)
+        indexed, removed = await index_verifier.check(candidates[:needed + 6], needed)
+        await music_index.discard_many(removed)
     if indexed:
         combined = SearchPage.merge(page, indexed, bool(page and page.expanded))
         enough = len(combined.visible(local_keys)) >= limit
