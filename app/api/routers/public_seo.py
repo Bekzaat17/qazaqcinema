@@ -10,7 +10,7 @@ Google не индексирует SPA Mini App (контент рисует JS 
   GET /catalog?q=…     — результаты поиска: та же страница под `noindex, follow`
   GET /catalog/<slug>  — страница-хаб: раздел (`kids`), подборка (`new`, `popular`)
                          или год (`2024`) — широкие запросы + 2-й уровень связей
-  GET /sitemap.xml     — карта сайта (главная + хабы со всеми их страницами + все фильмы)
+  GET /sitemap.xml     — индекс карт кино и музыки
   GET /robots.txt      — разрешение обхода + ссылка на sitemap
   GET /llms.txt        — то же для языковых моделей: что за сайт и куда смотреть (Markdown)
 
@@ -65,6 +65,7 @@ from app.domain.music.seo import (
     PLAYLISTS_PATH,
     SONGS_PAGE_SIZE,
     SONGS_PATH,
+    artist_key,
     artist_path,
     canonical_artists,
     mix_path,
@@ -121,9 +122,8 @@ _SEARCH_LIMIT = SEO_PAGE_SIZE
 _SEARCH_MIN_LEN = 2
 
 _CATALOG_PATH = "/catalog"
-# Потолки музыки в sitemap: исполнителей и открытых плейлистов может стать много, а
-# карта на 50 000 URL — предел одного файла у Google.
-_SITEMAP_ARTISTS = 5000
+_CINEMA_MAP = "/sitemap-cinema.xml"
+_MUSIC_MAP = "/sitemap-music.xml"
 _SITEMAP_PLAYLISTS = 2000
 
 # Сколько популярных фильмов перечисляем в llms.txt. Файл — оглавление, а не каталог:
@@ -239,11 +239,7 @@ async def _nav(
 
 
 def _newest(movies: list[Movie]) -> str | None:
-    """Дата самого свежего фильма набора — `lastmod` страницы-хаба.
-
-    Хаб «изменился» ровно тогда, когда в нём появился новый фильм: этой даты достаточно,
-    чтобы автоотправка в Indexing API заметила изменение и переслала страницу.
-    """
+    """Дата самого свежего фильма набора для lastmod страницы раздела."""
     dates = [m.created_at.date() for m in movies if m.created_at is not None]
     return max(dates).isoformat() if dates else None
 
@@ -469,27 +465,42 @@ async def hub_page(
 
 
 @router.get("/sitemap.xml", include_in_schema=False)
-async def sitemap(
-    catalog: FromDishka[CatalogService],
-    seo: FromDishka[SeoBuilder],
+async def sitemap(config: FromDishka[AppConfig]) -> Response:
+    """Сохраняем адрес из robots.txt и Search Console. Индекс не читает БД."""
+    site = xml_escape(config.public_origin.rstrip("/"))
+    maps = [_CINEMA_MAP]
+    if music_seo.IN_SEARCH:
+        maps.append(_MUSIC_MAP)
+    entries = "".join(f"  <sitemap><loc>{site}{path}</loc></sitemap>\n" for path in maps)
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{entries}"
+        "</sitemapindex>\n"
+    )
+    return Response(content=body, media_type="application/xml")
+
+
+@router.get(_MUSIC_MAP, include_in_schema=False)
+async def music_sitemap(
     config: FromDishka[AppConfig],
     music: FromDishka[MusicCatalogService],
     playlists: FromDishka[PlaylistService],
 ) -> Response:
-    """XML-карта: главная + хабы (со всеми страницами пагинации) + все фильмы.
+    if not music_seo.IN_SEARCH:
+        raise HTTPException(status_code=404, detail="music sitemap disabled")
+    return _urlset(await _music_entries(config.public_origin.rstrip("/"), music, playlists))
 
-    Единственное место, которому нужен весь каталог: карта обязана перечислить каждый URL.
-    """
+
+@router.get(_CINEMA_MAP, include_in_schema=False)
+async def cinema_sitemap(
+    catalog: FromDishka[CatalogService],
+    seo: FromDishka[SeoBuilder],
+    config: FromDishka[AppConfig],
+) -> Response:
+    """Главная, каталог, разделы и карточки фильмов."""
     site = config.public_origin.rstrip("/")
     movies = await catalog.all_movies()
-
-    # Главная описывает сервис, каталог ведёт на карточки фильмов.
-    #
-    # ⚠️ `lastmod` у ХАБОВ обязателен (иначе автоотправка в Indexing API их не заметит):
-    # скрипт `/root/google_indexer.py` шлёт повторно только то, у чего дата свежее
-    # прошлой отправки. Без даты каталог и разделы ушли бы в Google ровно один раз —
-    # притом что меняются они чаще карточек: каждый новый фильм меняет и каталог, и
-    # свои разделы. Дата хаба = дата самого свежего фильма внутри него.
     urls: list[str] = [
         _url_entry(
             f"{site}{_CATALOG_PATH}", priority="1.0", changefreq="daily", lastmod=_newest(movies)
@@ -551,9 +562,10 @@ async def sitemap(
             )
         )
 
-    if music_seo.IN_SEARCH:  # музыка сейчас скрыта от поиска — см. `music_seo.IN_SEARCH`
-        urls += await _music_entries(site, music, playlists)
+    return _urlset(urls)
 
+
+def _urlset(urls: list[str]) -> Response:
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
@@ -711,9 +723,18 @@ async def _music_entries(
         entries += _pagination_entries(
             f"{site}{PLAYLISTS_PATH}", len(public), None, PLAYLISTS_PAGE_SIZE
         )
-    for name, _count in performers[:_SITEMAP_ARTISTS]:
+    artist_dates: dict[str, str] = {}
+    for track in tracks:
+        if track.id is not None and track.created_at:
+            key = artist_key(track.performer)
+            date_added = track.created_at.date().isoformat()
+            artist_dates[key] = max(artist_dates.get(key, ""), date_added)
+    for name, _count in performers:
         entries.append(
-            _url_entry(f"{site}{artist_path(name)}", priority="0.8", changefreq="weekly")
+            _url_entry(
+                f"{site}{artist_path(name)}", priority="0.8", changefreq="weekly",
+                lastmod=artist_dates.get(artist_key(name)),
+            )
         )
     for playlist in public:
         entries.append(

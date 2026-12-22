@@ -8,7 +8,7 @@
 {% block description %}{{ meta.description }}{% endblock %}
 
 {% block head %}
-    <meta name="robots" content="{{ meta.robots | default('index, follow') }}" />
+    <meta name="robots" content="{{ meta.robots | default(default_robots | default('index, follow')) }}" />
     <link rel="canonical" href="{{ meta.canonical }}" />
     <meta property="og:type" content="{{ meta.og_type }}" />
     <meta property="og:url" content="{{ meta.canonical }}" />
@@ -42,6 +42,16 @@
           <p class="mnote">Әндер бот чатына келеді — экран сөніп тұрса да ойнайды. Тегін.</p>
         </div>
       </header>
+
+      {% if meta.artist_name and blocks and blocks[0].tracks %}
+      <section class="msec" lang="ru">
+        <h2 class="blockh">Песни {{ meta.artist_name }}{% if meta.alias %} ({{ meta.alias }}){% endif %}</h2>
+        <p>Общая длительность записей на странице — {{ meta.duration }}.
+          {% if blocks[0].tracks|length > 1 %}Выберите песню{% else %}Откройте трек{% endif %}
+          {% for t in blocks[0].tracks[:3] %}<a class="mmore" href="{{ t.path }}">«{{ t.title }}»</a>{% if not loop.last %}{{ " или " if loop.revindex == 2 else ", " }}{% endif %}{% endfor %},
+          чтобы послушать в Telegram.</p>
+      </section>
+      {% endif %}
 
       {% if meta.music_home %}
       <section class="block faq">

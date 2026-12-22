@@ -8,7 +8,13 @@
   {%- else %}Қазақша мультфильмдер мен аниме онлайн{{ pager.title_suffix }} — QazaqCinema{% endif -%}
 {% endblock %}
 
-{% block description %}QazaqCinema — қазақ тіліндегі мультфильмдер, аниме және фильмдер каталогы. Барлығын Telegram-да онлайн көріңіз. Мультфильмы и аниме на казахском языке.{% endblock %}
+{% block description %}
+  {%- if pager and pager.page > 1 -%}
+    Қазақша кино, {{ pager.page }}-бет. {% for it in items[:3] %}{{ it.movie.title_kk | truncate(32, true) }}{% if not loop.last %}, {% endif %}{% endfor %}. Telegram-да көріңіз.
+  {%- else -%}
+    QazaqCinema — қазақ тіліндегі мультфильмдер, аниме және фильмдер каталогы. Барлығын Telegram-да онлайн көріңіз. Мультфильмы и аниме на казахском языке.
+  {%- endif -%}
+{% endblock %}
 
 {% block head %}
     <meta name="keywords" content="қазақша мультфильмдер, аниме қазақша, фильмдер қазақша, мультфильмы на казахском, аниме на казахском, казахская озвучка, QazaqCinema" />
@@ -23,7 +29,7 @@
     <meta property="og:title" content="Қазақша мультфильмдер мен аниме онлайн — QazaqCinema" />
     <meta property="og:description" content="Қазақ тіліндегі мультфильмдер, аниме және фильмдер каталогы. Telegram-да онлайн көріңіз." />
     {% if jsonld %}<script type="application/ld+json">{{ jsonld | safe }}</script>{% endif %}
-    <!-- Кто мы, как нас ещё пишут («казак синема») и где искать — alternateName + SearchAction -->
+    <!-- Кто мы, как нас ещё пишут («казак синема») и где искать — alternateName -->
     <script type="application/ld+json">{{ site_jsonld | safe }}</script>
 {% endblock %}
 
@@ -54,6 +60,14 @@
       </div>
 
       {% include "_pager.html" %}
+      {% if years and not query %}
+      <section class="block">
+        <h2 class="blockh">Шыққан жылы бойынша фильмдер</h2>
+        <nav class="catrow" aria-label="Шыққан жылы">
+          {% for label, path in years %}<a class="chip" href="{{ path }}">{{ label }}</a>{% endfor %}
+        </nav>
+      </section>
+      {% endif %}
       {% elif query %}
       <p class="empty">
         «{{ query }}» бойынша ештеңе табылмады.<br />По этому запросу ничего не нашлось.<br />

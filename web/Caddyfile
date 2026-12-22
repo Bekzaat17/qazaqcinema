@@ -86,7 +86,8 @@
 	handle /music/* {
 		reverse_proxy api:8000
 	}
-	handle /sitemap.xml {
+	@sitemaps path /sitemap.xml /sitemap-cinema.xml /sitemap-music.xml
+	handle @sitemaps {
 		reverse_proxy api:8000
 	}
 	@games path /games /games/

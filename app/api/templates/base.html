@@ -14,6 +14,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{% block title %}QazaqCinema{% endblock %}</title>
     <meta name="description" content="{% block description %}{% endblock %}" />
+    {% if section == "music" and meta.keywords %}
+    <meta name="keywords" content="{{ meta.keywords }}" />
+    {% endif %}
     {% block head %}{% endblock %}
     <meta name="theme-color" content="#0a0a0c" />
     {# У музыки свой знак — та же Q, внутри нота (`/logo-music.png`). #}

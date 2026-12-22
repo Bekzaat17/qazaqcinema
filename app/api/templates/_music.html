@@ -18,8 +18,10 @@
       }
       .mnote { color: var(--muted); font-size: .83rem; margin: 12px 0 0; }
       .msec { margin: 34px 0 0; }
-      .tracks { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 4px 18px; }
+      .tracks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 4px 18px; }
       .trk { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 12px; }
+      .trk a:hover, .trk a:focus-visible { text-decoration: underline; }
+      .trk small { overflow-wrap: anywhere; }
       .trk:hover { background: var(--card); }
       .cv {
         flex: 0 0 44px; height: 44px; border-radius: 11px; display: flex; align-items: center;
@@ -34,6 +36,7 @@
       .mnav { margin: 14px 0 0; }
       .mhead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
       .mmore { color: #c4b5fd; font-size: .88rem; white-space: nowrap; }
+      p .mmore { white-space: normal; overflow-wrap: anywhere; }
       .mmore:hover { text-decoration: underline; text-underline-offset: 3px; }
       .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
       .tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -57,10 +60,12 @@
 {% endmacro %}
 
 {% macro track_row(t) %}
-        <a class="trk" href="{{ t.path }}">
+        <div class="trk">
           <i class="cv" style="background: {{ t.gradient }}">{{ t.initials }}</i>
-          <span><b>{{ t.title }}</b><small>{{ t.performer }} · {{ t.clock }}</small></span>
-        </a>
+          <span><b><a href="{{ t.path }}">{{ t.title }}</a></b>
+            <small><a href="{{ t.artist_path }}">{{ t.performer }}</a> · {{ t.clock }}</small>
+          </span>
+        </div>
 {% endmacro %}
 
 {% macro breadcrumbs(site, crumbs) %}

@@ -219,18 +219,11 @@ def test_faq_markup_repeats_the_visible_text() -> None:
     assert answers == [item.answer for item in meta.faq]
 
 
-# ── поиск по сайту в сниппете ─────────────────────────────────────────────────
-def test_site_jsonld_declares_a_working_search_endpoint() -> None:
-    """SearchAction обязан указывать на живую страницу результатов — иначе это заявка ни о чём."""
+def test_site_jsonld_does_not_advertise_a_blocked_search_template() -> None:
     data = json.loads(_unescape(_seo().site_jsonld()))
     website = next(n for n in data["@graph"] if n["@type"] == "WebSite")
-    action = website["potentialAction"]
-
-    assert action["@type"] == "SearchAction"
-    assert action["target"]["urlTemplate"] == (
-        "https://qazaqcinema.kz/catalog?q={search_term_string}"
-    )
-    assert action["query-input"] == "required name=search_term_string"
+    assert "potentialAction" not in website
+    assert "search_term_string" not in json.dumps(data)
 
 
 # ── хлебные крошки ────────────────────────────────────────────────────────────

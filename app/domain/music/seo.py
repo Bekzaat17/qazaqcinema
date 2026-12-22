@@ -11,15 +11,13 @@ import re
 from collections.abc import Iterable
 from functools import lru_cache
 
+from app.domain.music.discovery import ARTIST_FORMS
 from app.domain.music.search import fold
 from app.domain.seo.slug import slugify
 
-# Показывать ли страницы музыки поиску. Выключено: каталог собран из присланных
-# слушателями файлов, и тысяча с лишним страниц почти без своего текста — три четверти
-# карты сайта при нуле показов — тянут вниз оценку всего домена, а с ним и фильмы.
-# Выключено → `noindex, follow` на всех страницах музыки и ни одной из них в sitemap.
-# Сами страницы и ссылки «слушать в Telegram» продолжают работать.
-IN_SEARCH = False
+# Один переключатель для индексируемых страниц и карты музыки.
+# Поиск, пустые списки плейлистов и закрытые плейлисты в индекс не попадают.
+IN_SEARCH = True
 ROBOTS_HIDDEN = "noindex, follow"
 
 MUSIC_PATH = "/music"
@@ -41,9 +39,39 @@ PLAYLISTS_PAGE_SIZE = 48
 
 _LEADING_ID = re.compile(r"^(\d+)(?:-|$)")
 
-# Как люди ищут песню, кроме самого названия (подставляются в keywords и описание).
-TRACK_QUERIES = ("тыңдау", "слушать онлайн", "mp3", "Telegram")
-ARTIST_QUERIES = ("әндері", "песни", "барлық әндері", "слушать все песни")
+_ARTIST_ALIASES = {
+    name.casefold(): other
+    for pair in ARTIST_FORMS
+    for name, other in (pair, pair[::-1])
+}
+
+
+def artist_alias(name: str) -> str:
+    """Только известное второе написание, без догадок по поисковому ключу."""
+    return _ARTIST_ALIASES.get(name.strip().casefold(), "")
+
+
+def music_keywords(*phrases: str) -> str:
+    """Короткий набор фраз без повторов и пустых значений."""
+    unique: dict[str, str] = {}
+    for phrase in phrases:
+        clean = " ".join(phrase.replace(",", " ").split())
+        if clean and len(clean) <= 128:
+            unique.setdefault(clean.casefold(), clean)
+    return ", ".join(list(unique.values())[:8])
+
+
+def track_keywords(performer: str, title: str) -> str:
+    return music_keywords(
+        f"{performer} {title}", f"{title} тыңдау", f"{performer} {title} слушать",
+        slugify(f"{performer} {title}").replace("-", " "),
+        performer, artist_alias(performer), title, "QazaqMusic",
+    )
+
+
+def collection_keywords(name: str, performers: Iterable[str]) -> str:
+    names = list(dict.fromkeys(performers))[:4]
+    return music_keywords(name, f"{name} әндері", f"плейлист {name}", *names, "QazaqMusic")
 
 
 def track_path(track_id: int, performer: str, title: str) -> str:
@@ -105,23 +133,25 @@ def track_title_tag(performer: str, title: str) -> str:
     return f"{performer} — {title} тыңдау, слушать | QazaqMusic"[:70]
 
 
-def track_description(performer: str, title: str, listeners: int) -> str:
+def track_description(performer: str, title: str, listeners: int, seconds: int = 0) -> str:
+    duration = f" ({clock(seconds)})" if seconds else ""
     heard = f" {listeners} адам тыңдады." if listeners else ""
-    text = (
-        f"{performer} — {title}: Telegram-да тегін тыңдаңыз, экран сөніп тұрса да."
-        f"{heard} Слушать песню онлайн бесплатно в Telegram."
-    )
-    return text[:160]
+    return (
+        f"{performer} — «{title}»{duration}. Telegram-да тегін тыңдаңыз.{heard} "
+        f"Слушайте трек и другие песни исполнителя в QazaqMusic."
+    )[:160]
 
 
 def artist_title_tag(name: str, count: int) -> str:
-    return f"{name} — барлық әндері ({count}) тыңдау | QazaqMusic"[:70]
+    return f"{name} — әндері ({count}) · слушать песни | QazaqMusic"[:70]
 
 
-def artist_description(name: str, count: int) -> str:
+def artist_description(name: str, count: int, titles: Iterable[str] = ()) -> str:
+    sample = ", ".join(f"«{t}»" for t in list(dict.fromkeys(titles))[:3])
+    examples = f" — {sample}" if sample else ""
     return (
-        f"{name}: {count} ән бір жерде. Telegram-да тегін тыңдаңыз, плейлист жинаңыз. "
-        f"Все песни {name} слушать онлайн."
+        f"{name} әндері. QazaqMusic каталогында {count} ән{examples}. "
+        f"Слушайте песни {name} бесплатно в Telegram."
     )[:160]
 
 

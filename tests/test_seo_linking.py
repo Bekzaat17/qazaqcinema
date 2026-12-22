@@ -115,3 +115,20 @@ def test_hub_html_exposes_local_names_and_first_page_answers() -> None:
         assert ("FAQPage" in html) == (page == 1)
         assert (meta.faq[0].answer in html) == (page == 1)
         assert ("Disney мультфильмдері қазақша</h2>" in html) == (page == 1)
+
+
+def test_catalog_page_description_and_year_navigation() -> None:
+    builder = SeoBuilder("https://example.org", "test_bot")
+    movie = _movie(42, ["disney"], "Мұзды өлке")
+    pager = paginate(path="/catalog", page=2, total=60, size=48)
+    html = _TEMPLATES.get_template("catalog.html").render(
+        site_url="https://example.org", bot_username="test_bot", site_jsonld=builder.site_jsonld(),
+        items=[_CatalogItem(movie, builder.movie_seo(movie))], pager=pager,
+        years=[("2025", "/catalog/2025")], query="", robots="index, follow",
+    )
+    assert 'name="description" content="Қазақша кино, 2-бет. Мұзды өлке.' in html
+    assert 'href="/catalog/2025">2025</a>' in html
+    assert 'rel="canonical" href="https://example.org/catalog?page=2"' in html
+    hub = builder.hub_seo(category_hub(CATEGORIES["disney"]), page_suffix=pager.title_suffix,
+                          movies=[movie])
+    assert "2-бет" in hub.description and "Мұзды өлке" in hub.description

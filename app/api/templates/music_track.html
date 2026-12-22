@@ -5,7 +5,7 @@
 {% block description %}{{ meta.description }}{% endblock %}
 
 {% block head %}
-    <meta name="robots" content="{{ meta.robots | default('index, follow') }}" />
+    <meta name="robots" content="{{ meta.robots | default(default_robots | default('index, follow')) }}" />
     <link rel="canonical" href="{{ meta.canonical }}" />
     <meta property="og:type" content="music.song" />
     <meta property="og:url" content="{{ meta.canonical }}" />
@@ -37,6 +37,12 @@
           <p class="mnote">Ән бот чатына келеді — экран сөніп тұрса да ойнайды. Тегін.</p>
         </div>
       </article>
+
+      <p lang="ru">«{{ track.title }}» в исполнении <a class="mmore" href="{{ track.artist_path }}">{{ track.performer }}</a>{% if meta.alias %} ({{ meta.alias }}){% endif %}. Длительность — {{ track.clock }}.
+        {% if by_artist %}Ещё у исполнителя
+        {% for t in by_artist[:3] %}<a class="mmore" href="{{ t.path }}">«{{ t.title }}»</a>{% if not loop.last %}, {% endif %}{% endfor %}.
+        {% else %}Найдите другие записи в <a class="mmore" href="/music/songs">каталоге песен</a>.{% endif %}
+      </p>
 
       {% if related_mixes %}
       <section class="msec">

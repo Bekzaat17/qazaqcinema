@@ -36,6 +36,7 @@ from app.domain.music.seo import (
     PLAYLISTS_PATH,
     SONGS_PAGE_SIZE,
     SONGS_PATH,
+    artist_alias,
     artist_description,
     artist_key_from_slug,
     artist_path,
@@ -43,13 +44,16 @@ from app.domain.music.seo import (
     artist_title_tag,
     canonical_artists,
     clock,
+    collection_keywords,
     cover_gradient,
     initials,
     iso_duration,
     mix_path,
+    music_keywords,
     playlist_path,
     track_description,
     track_id_from_slug,
+    track_keywords,
     track_path,
     track_title_tag,
 )
@@ -140,7 +144,7 @@ def _view(track: Track) -> _TrackView:
         title=track.title,
         performer=track.performer,
         path=track_path(track.id, track.performer, track.title),
-        artist_path=artist_path(track.performer),
+        artist_path=artist_path(track.performer) if artist_slug(track.performer) else ARTISTS_PATH,
         clock=clock(track.duration_sec),
         gradient=cover_gradient(f"{track.performer}{track.title}"),
         initials=initials(track.performer or track.title),
@@ -166,16 +170,20 @@ def _site(config: AppConfig) -> str:
 
 def _recording(site: str, track: Track) -> dict[str, object]:
     assert track.id is not None
+    url = f"{site}{track_path(track.id, track.performer, track.title)}"
+    artist = {"@type": "MusicGroup", "name": track.performer}
+    if alias := artist_alias(track.performer):
+        artist["alternateName"] = alias
+    if artist_slug(track.performer):
+        artist_url = f"{site}{artist_path(track.performer)}"
+        artist.update({"url": artist_url, "@id": f"{artist_url}#artist"})
     return {
+        "@id": f"{url}#recording",
         "@type": "MusicRecording",
         "name": track.title,
-        "url": f"{site}{track_path(track.id, track.performer, track.title)}",
+        "url": url,
         "duration": iso_duration(track.duration_sec),
-        "byArtist": {
-            "@type": "MusicGroup",
-            "name": track.performer,
-            "url": f"{site}{artist_path(track.performer)}",
-        },
+        "byArtist": artist,
     }
 
 
@@ -186,6 +194,7 @@ def _base_context(request: Request, config: AppConfig) -> dict[str, object]:
         "site_url": _site(config),
         "bot_username": _bot(config),
         "section": "music",
+        "default_robots": "index, follow" if music_seo.IN_SEARCH else music_seo.ROBOTS_HIDDEN,
     }
 
 
@@ -237,7 +246,8 @@ def _list_meta(
         # Режем саму фразу, а не хвост: номер страницы обязан уцелеть, иначе у всех
         # страниц списка один заголовок — дубли.
         "title": f"{title[: _TITLE_MAX - len(tail)]}{tail}",
-        "description": f"{description}{suffix}"[:160],
+        "description": f"{description[:160 - len(suffix)]}{suffix}",
+        "keywords": music_keywords(heading, title, "QazaqMusic"),
         "canonical": canonical,
         "og_type": "website",
         "heading": f"{heading}{suffix}",
@@ -251,8 +261,6 @@ def _list_meta(
     }
     if robots:
         meta["robots"] = robots
-    elif not music_seo.IN_SEARCH:
-        meta["robots"] = music_seo.ROBOTS_HIDDEN
     return meta
 
 
@@ -506,6 +514,7 @@ async def mix_page(
         f"Telegram-да тегін тыңдаңыз. Слушать плейлист в Telegram."
     )[:160]
     meta = {
+        "keywords": collection_keywords(mix.title, (t.performer for t in tracks)),
         "title": f"{mix.title} — {mix.subtitle} | QazaqMusic",
         "description": description,
         "heading": mix.title,
@@ -549,19 +558,33 @@ async def artist_page(
         return RedirectResponse(url=artist_path(page.name), status_code=301)
     site = _site(config)
     count = len(page.tracks)
+    url = f"{site}{artist_path(page.name)}"
+    titles = list(dict.fromkeys(t.title for t in page.tracks))[:3]
+    alias = artist_alias(page.name)
+    description = artist_description(page.name, count, titles)
     jsonld = {
         "@context": "https://schema.org",
         "@type": "MusicGroup",
+        "@id": f"{url}#artist",
         "name": page.name,
-        "url": f"{site}{artist_path(page.name)}",
+        **({"alternateName": alias} if alias else {}),
+        "url": url,
+        "description": description,
         "track": [_recording(site, t) for t in page.tracks],
     }
     meta = {
         "title": artist_title_tag(page.name, count),
-        "description": artist_description(page.name, count),
-        "canonical": f"{site}{artist_path(page.name)}",
+        "alias": alias,
+        "description": description,
+        "keywords": music_keywords(
+            page.name, alias, f"{page.name} әндері", f"песни {page.name}",
+            *(f"{page.name} {title}" for title in titles), "QazaqMusic",
+        ),
+        "artist_name": page.name,
+        "duration": clock(sum(t.duration_sec for t in page.tracks)),
+        "canonical": url,
         "og_type": "music.musician",
-        "heading": f"{page.name} — барлық әндері",
+        "heading": f"{page.name} — әндері",
         "subtitle": f"{count} ән · Telegram-да тегін тыңдау",
         "telegram_url": f"https://t.me/{_bot(config)}?start=seo-music",
         "gradient": cover_gradient(page.name),
@@ -609,6 +632,7 @@ async def playlist_page(
         "Telegram-да тегін тыңдаңыз. Плейлист слушать онлайн."
     )[:160]
     meta = {
+        "keywords": collection_keywords(playlist.title, performers),
         "title": f"«{playlist.title}» плейлисі — {count} ән тыңдау | QazaqMusic"[:70],
         "description": description,
         "canonical": f"{site}{playlist_path(playlist.share_code)}",
@@ -622,7 +646,10 @@ async def playlist_page(
         "nav": _nav("playlists"),
         "jsonld": _script(jsonld),
     }
-    blocks = [_Block("Әндер", _views(view.tracks), [])]
+    links = [(name, artist_path(name)) for name, _ in canonical_artists(
+        (t.performer, 1) for t in view.tracks
+    )]
+    blocks = [_Block("Әндер", _views(view.tracks), []), _Block("Орындаушылар", [], links)]
     return _TEMPLATES.TemplateResponse(
         request,
         "music_list.html",
@@ -694,20 +721,24 @@ async def track_page(
         return RedirectResponse(url=canonical, status_code=301)
     site = _site(config)
     telegram_url = f"https://t.me/{_bot(config)}?start=seo-t_{track.id}"
+    description = track_description(
+        track.performer, track.title, details.stats.listeners, track.duration_sec
+    )
     jsonld = {
         "@context": "https://schema.org",
         **_recording(site, track),
+        "description": description,
         "potentialAction": {"@type": "ListenAction", "target": telegram_url},
     }
     meta = {
         "title": track_title_tag(track.performer, track.title),
-        "description": track_description(track.performer, track.title, details.stats.listeners),
+        "description": description,
+        "keywords": track_keywords(track.performer, track.title),
+        "alias": artist_alias(track.performer),
         "canonical": f"{site}{canonical}",
         "telegram_url": telegram_url,
         "jsonld": _script(jsonld),
     }
-    if not music_seo.IN_SEARCH:
-        meta["robots"] = music_seo.ROBOTS_HIDDEN
     song_key = track_key(track.performer, track.title)
     related = [
         (mix.title, mix_path(mix.key)) for mix in ALL_MIXES if song_key in mix.keys

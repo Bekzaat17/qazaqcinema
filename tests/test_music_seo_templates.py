@@ -207,3 +207,132 @@ async def test_music_index_has_public_discovery_links_and_answers() -> None:
     assert ("noindex" in html) is not music_seo.IN_SEARCH
     assert "QazaqMusic қалай жұмыс істейді?" in html
     assert 'href="/music/artists"' in html and 'href="/music/mixes"' in html
+
+
+async def test_music_metadata_artist_and_track_links() -> None:
+    import json
+    import re
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.api.routers.music_seo import artist_page, track_page
+    from app.config.settings import AppConfig
+    from app.domain.music.seo import track_path
+    from fastapi import Request
+
+    config = AppConfig(public_origin="https://example.org")
+    request = Request({"type": "http", "method": "GET", "path": "/music"})
+    song = _track(17, 'Ауру "Live" <demo>', "Қайрат Нұртас")
+    other = _track(18, "Сен", song.performer)
+    music = AsyncMock()
+    music.artist.return_value = SimpleNamespace(name=song.performer, tracks=[song, other])
+    music.details.return_value = SimpleNamespace(
+        track=song, stats=TrackStats(listeners=10, playlists=0, saves=0),
+        by_artist=[other], similar=[], playlists=[],
+    )
+    slug = track_path(17, song.performer, song.title).split("/")[-1]
+    track = bytes((await track_page(slug, request, music, config)).body).decode()
+    artist = bytes((await artist_page("kairat-nurtas", request, music, config)).body).decode()
+    for html in (track, artist):
+        assert html.count('name="keywords"') == 1
+        assert 'Ауру &#34;Live&#34; &lt;demo&gt;' in html
+        assert "<demo>" not in html and "noindex" not in html
+        assert 'href="/music/18-qairat-nurtas-sen"' in html
+    assert "3:34" in track and "7:08" in artist
+    assert "песни Қайрат Нұртас" in artist
+    assert 'href="/music/artist/kairat-nurtas">Қайрат Нұртас</a>' in track
+    pattern = r'application/ld\+json">(.+?)</script>'
+    recording = json.loads(re.findall(pattern, track)[0])
+    group = json.loads(re.findall(pattern, artist)[0])
+    assert recording["byArtist"]["@id"] == group["@id"]
+    assert group["alternateName"] == recording["byArtist"]["alternateName"] == "Kairat Nurtas"
+    assert group["track"][0]["@id"] == recording["@id"]
+    assert recording["duration"] == "PT3M34S"
+
+
+async def test_split_maps_use_public_urls_and_latest_artist_date() -> None:
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+    from xml.etree import ElementTree
+
+    from app.api.routers.public_seo import cinema_sitemap, music_sitemap, robots, sitemap
+    from app.config.settings import AppConfig
+
+    site = "https://example.org"
+    config = AppConfig(public_origin=site)
+    index = ElementTree.fromstring(bytes((await sitemap(config)).body))
+    assert index.tag.endswith("}sitemapindex")
+    assert [loc.text for loc in index.findall(".//{*}loc")] == [
+        f"{site}/sitemap-cinema.xml", f"{site}/sitemap-music.xml",
+    ]
+    assert f"Sitemap: {site}/sitemap.xml" in bytes((await robots(config)).body).decode()
+    catalog, music, playlists = AsyncMock(), AsyncMock(), AsyncMock()
+    catalog.all_movies.return_value = []
+    catalog.category_counts.return_value = []
+    catalog.year_counts.return_value = {}
+    songs = [_track(1, "One", "Мот"), _track(2, "Two", "MOT")]
+    songs[0].created_at = datetime(2026, 1, 18, tzinfo=UTC)
+    songs[1].created_at = datetime(2026, 1, 10, tzinfo=UTC)
+    music.all_tracks.return_value = songs
+    playlists.list_public.return_value = []
+    cinema = await cinema_sitemap(catalog, AsyncMock(), config)
+    songs_map = await music_sitemap(config, music, playlists)
+    assert b"/music" not in bytes(cinema.body)
+    assert b"/catalog" not in bytes(songs_map.body)
+    root = ElementTree.fromstring(bytes(songs_map.body))
+    items = {u.findtext("{*}loc"): u.findtext("{*}lastmod") for u in root}
+    assert len(items) == len(root)
+    assert items[f"{site}/music/artist/mot"] == "2026-01-18"
+    assert items[f"{site}/music/2-mot-two"] == "2026-01-10"
+    assert f"{site}/music/playlists" not in items
+
+
+async def test_public_playlist_keywords_are_not_exposed_for_private_links() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import pytest
+    from app.api.routers.music_seo import playlist_page
+    from app.config.settings import AppConfig
+    from app.domain.music.playlist import Playlist
+    from fastapi import HTTPException, Request
+
+    playlist = Playlist(owner_id=1, title="Той", share_code="abc12345")
+    service = AsyncMock()
+    service.shared.return_value = SimpleNamespace(
+        playlist=playlist, tracks=[_track(1, "Ауру", "Қайрат Нұртас")],
+    )
+    config = AppConfig(public_origin="https://example.org")
+    request = Request({"type": "http", "method": "GET", "path": "/music/playlist/abc12345"})
+    with pytest.raises(HTTPException) as exc:
+        await playlist_page(playlist.share_code, request, service, config)
+    assert exc.value.status_code == 404
+    playlist.is_public = True
+    response = await playlist_page(playlist.share_code, request, service, config)
+    html = bytes(response.body).decode()
+    assert 'name="keywords" content="Той, Той әндері, плейлист Той, Қайрат Нұртас' in html
+    assert 'href="/music/artist/kairat-nurtas"' in html
+
+
+async def test_disabled_music_has_no_sitemap_or_artist_index(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import pytest
+    from app.api.routers.music_seo import artist_page
+    from app.api.routers.public_seo import music_sitemap, sitemap
+    from app.config.settings import AppConfig
+    from app.domain.music import seo
+    from fastapi import HTTPException, Request
+
+    monkeypatch.setattr(seo, "IN_SEARCH", False)
+    config = AppConfig(public_origin="https://example.org")
+    assert b"sitemap-music" not in bytes((await sitemap(config)).body)
+    music = AsyncMock()
+    with pytest.raises(HTTPException) as exc:
+        await music_sitemap(config, music, AsyncMock())
+    assert exc.value.status_code == 404
+    music.artist.return_value = SimpleNamespace(name="MOT", tracks=[_track(1, "One", "MOT")])
+    request = Request({"type": "http", "method": "GET", "path": "/music/artist/mot"})
+    response = await artist_page("mot", request, music, config)
+    assert 'name="robots" content="noindex, follow"' in bytes(response.body).decode()

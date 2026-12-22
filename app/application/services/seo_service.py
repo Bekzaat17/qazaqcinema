@@ -224,7 +224,9 @@ class SeoBuilder:
         # В description сразу обе формулировки + число позиций: сниппет отвечает на запрос
         # («сколько их и что это»), а не повторяет заголовок.
         amount = f" Каталогта {count} фильм." if count else ""
-        desc = _clip(f"{heading_ru}.{amount} {intro}", _DESC_MAX)
+        sample = ", ".join(movie.title_kk for movie in movies[:3]) if page_suffix else ""
+        detail = f"{sample}. " if sample else ""
+        desc = _clip(f"{heading_ru}{page_suffix}.{amount} {detail}{intro}", _DESC_MAX)
 
         # Ключи раздела строятся из справочника категорий, у подборки и года их нет —
         # там спрос описан своими тегами в самом хабе.
@@ -278,7 +280,7 @@ class SeoBuilder:
         return _escape_for_script(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
 
     def site_jsonld(self) -> str:
-        """Разметка самого сайта: как он называется, как его ещё пишут и где искать.
+        """Разметка самого сайта: название, варианты написания и издатель.
 
         `alternateName` — штатный способ сказать Google, что «Qazaq Cinema» и «Казак
         Синема» — это тот же сайт. Только написания имени (см. `BRAND_ALIASES`).
@@ -300,18 +302,6 @@ class SeoBuilder:
             "url": self._site,
             "inLanguage": ["kk", "ru"],
             "publisher": {"@id": f"{self._site}/#org"},
-            # Поле поиска по сайту прямо в сниппете. Работает только если по URL из
-            # `urlTemplate` реально отдаётся страница результатов — она и отдаётся
-            # (`/catalog?q=`, серверный поиск). Разметка без живого поиска — заявка,
-            # которую Google проверяет и молча игнорирует.
-            "potentialAction": {
-                "@type": "SearchAction",
-                "target": {
-                    "@type": "EntryPoint",
-                    "urlTemplate": f"{self._site}/catalog?q={{search_term_string}}",
-                },
-                "query-input": "required name=search_term_string",
-            },
         }
         data = {"@context": "https://schema.org", "@graph": [organization, website]}
         return _escape_for_script(json.dumps(data, ensure_ascii=False, separators=(",", ":")))

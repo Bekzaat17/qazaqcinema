@@ -8,6 +8,7 @@ WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+ARG YANDEX_VERIFICATION
 RUN npm run build
 
 FROM caddy:2-alpine

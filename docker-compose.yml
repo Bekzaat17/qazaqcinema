@@ -176,6 +176,8 @@ services:
   web:
     build:
       context: ./web
+      args:
+        YANDEX_VERIFICATION: ${YANDEX_VERIFICATION:-}
     # Секреты приложения в Caddy НЕ пробрасываем — только публичный адрес и e-mail для ACME.
     environment:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost}
