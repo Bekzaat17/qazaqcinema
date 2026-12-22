@@ -97,36 +97,13 @@ def test_description_within_limit_and_multilingual() -> None:
     assert "на казахском" in meta.description
 
 
-def test_keywords_cover_query_variants() -> None:
+def test_meta_keywords_are_short_names_and_brand() -> None:
+    """Короткий честный список: названия, их «қазақша»-форма, разделы, бренд — без набивки."""
     kw = _seo().movie_seo(_movie(title_ru="Шрек", title_original="Shrek")).keywords
-    # Обе формы названия × суффиксы (кириллица/латиница, «смотреть/онлайн/telegram»).
-    for phrase in (
-        "Шрек қазақша",
-        "Shrek kazaksha",
-        "Шрек на казахском",
-        "Шрек смотреть онлайн",
-        "Shrek telegram",
-        "Шрек на казахском языке",
-    ):
-        assert phrase in kw, phrase
 
-
-def test_keywords_include_category_broad_tags() -> None:
-    # categories=["disney","comedy"] → «как ещё ищут» по категориям.
-    kw = _seo().movie_seo(_movie()).keywords
-    for phrase in (
-        "қазақша disney мультфильмдері",
-        "мультики для детей",
-        "мультфильмы қазақша",  # комбинация категория × язык
-        "комедии на казахском",
-    ):
-        assert phrase in kw, phrase
-
-
-def test_keywords_include_universal_tags() -> None:
-    kw = _seo().movie_seo(_movie()).keywords
-    for phrase in ("фильмы telegram", "казахская озвучка", "қазақша мультфильмдер"):
-        assert phrase in kw, phrase
+    assert "Шрек қазақша" in kw and "Shrek" in kw and "QazaqCinema" in kw
+    for stuffed in ("казакша", "kazaksha", "смотреть онлайн", "telegram"):
+        assert stuffed not in kw.lower(), stuffed
 
 
 def test_keywords_deduped_and_capped() -> None:
@@ -137,10 +114,10 @@ def test_keywords_deduped_and_capped() -> None:
     assert len(kw) <= _KEYWORDS_MAX
 
 
-def test_jsonld_has_keywords_property() -> None:
-    meta = _seo().movie_seo(_movie())
-    data = json.loads(_unescape(meta.jsonld))
-    assert "keywords" in data and "қазақша" in data["keywords"]
+def test_jsonld_has_no_keyword_list() -> None:
+    """Сотня фраз в разметке — набивка запросов: их нет ни в Movie, ни где-либо ещё."""
+    data = json.loads(_unescape(_seo().movie_seo(_movie()).jsonld))
+    assert "keywords" not in data
 
 
 def test_jsonld_is_valid_movie_schema() -> None:
@@ -150,8 +127,8 @@ def test_jsonld_is_valid_movie_schema() -> None:
     assert data["name"] == "Шрек қазақша"
     assert "Shrek" in data["alternateName"]
     assert data["inLanguage"] == "kk"
-    assert data["aggregateRating"]["ratingValue"] == 8.5
-    assert data["aggregateRating"]["ratingCount"] == 42
+    # Оценок у нас никто не ставит — рейтинга-«отзывов» в разметке быть не должно.
+    assert "aggregateRating" not in data
 
 
 def test_jsonld_escapes_script_breakout() -> None:
@@ -163,11 +140,6 @@ def test_jsonld_escapes_script_breakout() -> None:
 def test_movie_without_id_rejected() -> None:
     with pytest.raises(ValueError):
         _seo().movie_seo(_movie(id=None))
-
-
-def test_rating_absent_omits_aggregate_rating() -> None:
-    meta = _seo().movie_seo(_movie(rating=None))
-    assert "aggregateRating" not in json.loads(_unescape(meta.jsonld))
 
 
 # ── страницы-хабы: разделы, подборки, годы ────────────────────────────────────
@@ -296,20 +268,8 @@ def test_crumbs_jsonld_escaped_for_script_tag() -> None:
     assert "\\u003c" in meta.crumbs_jsonld
 
 
-# ── живые (человеческие) написания запросов ───────────────────────────────────
-def test_keywords_include_layout_friendly_spelling() -> None:
-    """«казакша» без ә/қ — не опечатка, а набор с русской раскладки. Должен быть покрыт."""
-    meta = _seo().movie_seo(_movie())
-    kw = meta.keywords.lower()
-
-    assert "шрек казакша" in kw
-    assert "шрек қазақша" in kw  # грамотный вариант никуда не делся
-    assert "казакша мультик" in kw
-    assert "мультик каз" in kw
-
-
 def test_headings_stay_correctly_spelled() -> None:
-    """H1/title/description остаются грамотными: живое написание — только в meta keywords."""
+    """H1/title/description пишутся грамотно, без раскладочных «казакша»."""
     meta = _seo().movie_seo(_movie())
 
     assert "казакша" not in meta.heading.lower()
@@ -326,9 +286,10 @@ def test_site_jsonld_declares_brand_aliases() -> None:
     assert site["@type"] == "WebSite"
     for node in (org, site):
         assert node["name"] == "QazaqCinema"
-        assert "казак синема" in node["alternateName"]
+        assert "Казак Синема" in node["alternateName"]
         assert "Qazaq Cinema" in node["alternateName"]
-        assert "казакша кино" in node["alternateName"]
+        # только написания имени, не общие запросы
+        assert "казакша кино" not in node["alternateName"]
 
 
 def test_site_jsonld_links_website_to_its_publisher() -> None:

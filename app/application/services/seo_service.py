@@ -28,10 +28,7 @@ from app.domain.seo.hubs import Hub
 from app.domain.seo.keywords import (
     BRAND,
     BRAND_ALIASES,
-    BROAD_TAGS,
-    CATEGORY_PATTERNS,
     CATEGORY_TAGS,
-    NAME_SUFFIXES,
 )
 from app.domain.seo.landing import FaqItem, faq_for
 from app.domain.seo.slug import movie_slug
@@ -39,7 +36,7 @@ from app.domain.seo.slug import movie_slug
 # Предел meta description (Google показывает ~155–160 символов — длиннее просто обрежется).
 _DESC_MAX = 160
 # Потолок числа ключевых фраз (дедуп + обрезка) — чтобы meta keywords не раздувалась бесконечно.
-_KEYWORDS_MAX = 90
+_KEYWORDS_MAX = 12
 # Предел <title> — длиннее Google обрезает сниппет сам.
 _TITLE_MAX = 65
 
@@ -172,7 +169,7 @@ class SeoBuilder:
         kw_list = self._keyword_list(names, cats)
         keywords = ", ".join(kw_list)
         jsonld = self._jsonld(
-            movie, display, names, cats, canonical, og_image, telegram_url, keywords
+            movie, display, names, cats, canonical, og_image, telegram_url
         )
 
         # Крошки ведут через ГЛАВНУЮ категорию фильма (первую из списка): так у страницы
@@ -236,7 +233,7 @@ class SeoBuilder:
             kw = self._category_keywords(category, heading, heading_ru)
             crumb_name = category.title_kk
         else:
-            kw = _unique([heading, heading_ru, *hub.tags, *BROAD_TAGS, BRAND])[:_KEYWORDS_MAX]
+            kw = _unique([heading, heading_ru, *hub.tags[:8], BRAND])[:_KEYWORDS_MAX]
             crumb_name = heading
 
         examples = _unique([movie.title_kk for movie in movies])[:4]
@@ -283,10 +280,8 @@ class SeoBuilder:
     def site_jsonld(self) -> str:
         """Разметка самого сайта: как он называется, как его ещё пишут и где искать.
 
-        `alternateName` — штатный способ сказать Google «казак синема», «qazaq cinema»
-        и «казакша кино» — это тот же сайт. В отличие от `meta keywords` (Google их
-        игнорирует с 2009 года) этот сигнал он читает. Для домена без истории брендовые
-        запросы — единственное, где реально можно выигрывать, поэтому написания важны.
+        `alternateName` — штатный способ сказать Google, что «Qazaq Cinema» и «Казак
+        Синема» — это тот же сайт. Только написания имени (см. `BRAND_ALIASES`).
         """
         organization = {
             "@type": "Organization",
@@ -322,12 +317,7 @@ class SeoBuilder:
         return _escape_for_script(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
 
     def _category_keywords(self, category: Category, heading: str, heading_ru: str) -> list[str]:
-        ru, kk = category.title_ru.lower(), category.title_kk.lower()
-        base = [heading, heading_ru]
-        base += list(CATEGORY_TAGS.get(category.slug, ()))
-        base += [p.format(ru=ru, kk=kk) for p in CATEGORY_PATTERNS]
-        base += list(BROAD_TAGS)
-        base.append(BRAND)
+        base = [heading, heading_ru, *CATEGORY_TAGS.get(category.slug, ())[:6], BRAND]
         return _unique(base)[:_KEYWORDS_MAX]
 
     def _crumbs_jsonld(self, crumbs: list[Crumb]) -> str:
@@ -349,26 +339,15 @@ class SeoBuilder:
         return _escape_for_script(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
 
     def _keyword_list(self, names: list[str], cats: list[Category]) -> list[str]:
-        """Полный список поисковых запросов под фильм (дедуп + обрезка до `_KEYWORDS_MAX`).
+        """Короткий `meta keywords`: названия, их «қазақша»-форма, разделы и бренд.
 
-        Порядок = ценность: сперва запросы под КОНКРЕТНЫЙ фильм (имя × суффиксы по всем
-        формам названия — кириллица/латиница/раскладки), затем широкие теги по категориям
-        («қазақша disney мультфильмдері», «мультики для детей»), их комбинации и общий спрос.
+        ⚠️ Не список «как ещё ищут»: сотни фраз с намеренными опечатками в мета и разметке —
+        набивка запросов, за которую Google понижает домен целиком. Спрос на живые
+        написания закрывают видимый текст страницы и заголовки, а не скрытые списки.
         """
-        base: list[str] = []
-        # 1) Имя × суффиксы — по каждой форме названия (ru/kk/оригинал).
-        for name in names:
-            base.append(name)
-            base += [f"{name} {s}" for s in NAME_SUFFIXES]
-        # 2) Широкие «как ещё ищут» по каждой присутствующей категории.
-        for c in cats:
-            base += list(CATEGORY_TAGS.get(c.slug, ()))
-        # 3) Комбинации «категория × язык/площадка» (подписи в нижнем регистре).
-        for c in cats:
-            ru, kk = c.title_ru.lower(), c.title_kk.lower()
-            base += [p.format(ru=ru, kk=kk) for p in CATEGORY_PATTERNS]
-        # 4) Универсальный спрос + бренд.
-        base += list(BROAD_TAGS)
+        base: list[str] = list(names)
+        base += [f"{name} қазақша" for name in names]
+        base += [c.title_kk.lower() for c in cats]
         base.append(BRAND)
         return _unique(base)[:_KEYWORDS_MAX]
 
@@ -381,7 +360,6 @@ class SeoBuilder:
         canonical: str,
         og_image: str,
         telegram_url: str,
-        keywords: str,
     ) -> str:
         """schema.org/Movie — то, что даёт Google расширенный сниппет (карточку фильма)."""
         data: dict[str, object] = {
@@ -391,7 +369,6 @@ class SeoBuilder:
             "url": canonical,
             "image": og_image,
             "inLanguage": "kk",
-            "keywords": keywords,
         }
         alt = [n for n in names if n != display]
         if alt:
@@ -402,14 +379,10 @@ class SeoBuilder:
             data["datePublished"] = str(movie.year)
         if cats:
             data["genre"] = [c.title_ru for c in cats]
-        if movie.rating is not None:
-            data["aggregateRating"] = {
-                "@type": "AggregateRating",
-                "ratingValue": round(movie.rating, 1),
-                "bestRating": 10,
-                "worstRating": 1,
-                "ratingCount": max(movie.play_count, 1),
-            }
+        # ⚠️ Без `aggregateRating`: оценки на сайте никто не ставит, рейтинг фильма — чужой
+        # (вписывает админ), а число отправок видео — не число оценок. Такая разметка —
+        # нарушение правил Google о отзывах: звёзды снимают, сайт понижают. Рейтинг
+        # остаётся видимым текстом на странице, без претензии на «отзывы».
         data["potentialAction"] = {
             "@type": "WatchAction",
             "target": telegram_url,
