@@ -846,3 +846,46 @@ async def test_popular_order_falls_back_to_rating_on_a_cold_start(
     )
 
     assert [m.title_kk for m in items] == ["С оценкой", "Без оценки"]
+
+
+async def test_day_pass_ending_window_and_referrals(session: AsyncSession) -> None:
+    """Кому кончаются сутки в окне; пригласивший ставится раз, награда забирается раз."""
+    users = PgUserRepository(session)
+    now = datetime.now(UTC)
+    soon = now + timedelta(hours=2, minutes=5)
+    later = now + timedelta(hours=5)
+    seed = ((1, soon, "1_day"), (2, soon, "1_month"), (3, later, "1_day"))
+    for telegram_id, expires, tariff in seed:
+        await users.upsert(
+            User(telegram_id, status=UserStatus.ACTIVE, expires_at=expires, selected_tariff=tariff)
+        )
+    for telegram_id in (1, 2, 3):
+        await users.set_bot_started(telegram_id, now)
+    window = (now + timedelta(hours=2), now + timedelta(hours=2, minutes=15))
+    assert await users.list_tariff_ending("1_day", *window) == [1]
+
+    assert await users.set_referrer(2, 1)
+    assert not await users.set_referrer(2, 3)              # ставится один раз
+    assert await users.set_referrer(3, 1)
+    assert await users.claim_referral_reward(2, now) == 1
+    assert await users.claim_referral_reward(2, now) is None
+    assert await users.claim_referral_reward(1, now) is None  # его никто не приглашал
+    assert await users.referral_stats(1) == (2, 1)
+
+
+async def test_recent_misses_only_reachable_people(session: AsyncSession) -> None:
+    users = PgUserRepository(session)
+    now = datetime.now(UTC)
+    for telegram_id in (1, 2, 3):
+        await users.upsert(User(telegram_id=telegram_id))
+    await users.set_bot_started(1, now)
+    await users.set_bot_started(2, now)
+    await users.set_notifications(2, False)
+    searches = PgSearchQueryRepository(session)
+    await searches.add(1, "гринч", found=0)
+    await searches.add(1, "гринч", found=0)
+    await searches.add(1, "шрек", found=2)
+    await searches.add(2, "гринч", found=0)   # отключил рассылки
+    await searches.add(3, "гринч", found=0)   # чата с ботом нет
+
+    assert await searches.recent_misses(now - timedelta(minutes=5)) == [(1, "гринч")]

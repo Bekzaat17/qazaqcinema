@@ -33,7 +33,15 @@ export function FavoritesEmpty() {
 }
 
 export function SearchEmpty({ query }: { query: string }) {
-  return <Wrap icon={<SearchX size={28} />} title="Ештеңе табылмады" hint={`«${query}» бойынша нәтиже жоқ.`} />;
+  // Запрос уже записан как спрос: когда фильм добавят, бот напишет искавшему сам
+  // (`ReengagementService.notify_wishers`). Говорим об этом — пустой поиск перестаёт быть тупиком.
+  return (
+    <Wrap
+      icon={<SearchX size={28} />}
+      title="Әзірге жоқ"
+      hint={`«${query}» каталогта әлі жоқ. Қосылған сәтте ботқа хабарлама жібереміз 🔔`}
+    />
+  );
 }
 
 /**

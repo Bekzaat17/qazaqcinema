@@ -73,3 +73,6 @@ class AdminBlindSearchRepository:
         self, since: datetime, until: datetime, limit: int
     ) -> list[SearchDemand]:
         return await self._inner.top_missing(since, until, limit)
+
+    async def recent_misses(self, since: datetime) -> list[tuple[int, str]]:
+        return await self._inner.recent_misses(since)

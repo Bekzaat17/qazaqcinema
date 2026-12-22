@@ -9,6 +9,7 @@ import { daysLeft, formatDate, initials } from "../lib/format";
 import { getTelegramUser, haptic } from "../lib/telegram";
 import { weekLeftLabel } from "../lib/week";
 import Button from "../ui/Button";
+import InviteCard from "./InviteCard";
 import SubscriptionBenefits from "./SubscriptionBenefits";
 import Sheet from "../ui/Sheet";
 
@@ -62,6 +63,12 @@ export default function ProfileSheet({
         {/* Недельный выбор — только тем, у кого нет подписки: у подписчика его не
             существует, и строка про него была бы шумом на пустом месте. */}
         {auth && !auth.has_access && onOpenWeeklyPick !== undefined && <WeeklyPickRow auth={auth} onOpen={onOpenWeeklyPick} />}
+
+        {auth && (
+          <div className="mt-3">
+            <InviteCard />
+          </div>
+        )}
 
         {auth && (
           <div className="mt-3">

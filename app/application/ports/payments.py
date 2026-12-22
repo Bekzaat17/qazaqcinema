@@ -25,6 +25,7 @@ class PaymentInstruction:
     kaspi_number: str | None = None   # перевод по номеру (None → способ скрыт)
     kaspi_name: str | None = None     # имя получателя (показывается рядом с номером)
     kaspi_link: str | None = None     # Kaspi Pay-ссылка на оплату (None → способ скрыт)
+    kaspi_amount_fixed: bool = False  # сумма вписана в ссылку — вводить руками не нужно
     invoice_url: str | None = None    # Stars/фиат: ссылка на инвойс
     payload: str | None = None        # служебный payload для сопоставления платежа
 

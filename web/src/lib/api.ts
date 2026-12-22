@@ -264,11 +264,20 @@ export interface Tariff {
 
 export type PaymentMethod = "kaspi" | "stars";
 
+export interface Referral {
+  link: string;
+  invited: number;
+  rewarded: number;
+  cap: number;
+}
+
 export interface PaymentInit {
   method: string;
   kaspi_number: string | null;
   kaspi_name: string | null;
   kaspi_link: string | null;
+  /** Сумма вписана в ссылку Kaspi — вводить руками не нужно. */
+  kaspi_amount_fixed: boolean;
   invoice_url: string | null;
   payload: string | null;
 }
@@ -381,6 +390,9 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ outcome, platform, launch }),
     }),
+
+  /** Личная ссылка «шақыр досыңды» и счётчики приглашений. */
+  referral: () => request<Referral>("/api/me/referral"),
 
   /** Тумблер рассылок о новинках (Фаза 12): включить/выключить для текущего юзера. */
   setNotifications: (enabled: boolean) =>

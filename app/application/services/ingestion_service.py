@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from html import escape
 
 from app.application.ports.catalog_cache import CatalogCache
@@ -17,6 +18,7 @@ from app.application.ports.telegram import TelegramNotifier
 from app.application.services.broadcast_service import BroadcastService
 from app.application.services.channel_service import ChannelService
 from app.application.services.poster_service import PosterService
+from app.application.services.reengagement_service import ReengagementService
 from app.domain.catalog.notifications import NotificationMode
 from app.domain.entities.movie import Movie
 
@@ -33,6 +35,7 @@ class MovieIngestionService:
         catalog_cache: CatalogCache,
         broadcast: BroadcastService,
         channel: ChannelService,
+        reengagement: ReengagementService,
     ) -> None:
         self._movies = movies
         self._seasons = seasons
@@ -41,10 +44,12 @@ class MovieIngestionService:
         self._cache = catalog_cache
         self._broadcast = broadcast
         self._channel = channel
+        self._reengagement = reengagement
 
     async def ingest(
         self,
         *,
+        now: datetime,
         title_kk: str | None = None,
         title_ru: str | None = None,
         title_original: str | None = None,
@@ -146,12 +151,21 @@ class MovieIngestionService:
                 logger.info("Новинка #%s опубликована в канале", saved.id)
         except Exception:
             logger.exception("Не удалось опубликовать новинку #%s в канале", saved.id)
+        # Искавшим этот фильм — лично, и при «только канал»: пачку заливают без общей
+        # рассылки, а тот, кто просил именно этот фильм, должен узнать.
+        wishers: set[int] = set()
+        try:
+            wishers = await self._reengagement.notify_wishers(saved, now)
+            if wishers:
+                logger.info("Новинка #%s: написали %d искавшим", saved.id, len(wishers))
+        except Exception:
+            logger.exception("Не удалось написать искавшим новинку #%s", saved.id)
         # Рассылка в личку — только по выбору админа и в try/except: сбой рассылки НЕ
         # должен отменять добавление фильма (оно уже в БД). Очередь fail-open сама по себе.
         if mode is not NotificationMode.ALL:
             return saved
         try:
-            queued = await self._broadcast.notify_new_movie(saved)
+            queued = await self._broadcast.notify_new_movie(saved, exclude=wishers)
             logger.info("Рассылка о новинке #%s поставлена: %d адресатов", saved.id, queued)
         except Exception:
             logger.exception("Не удалось поставить рассылку о новинке #%s", saved.id)

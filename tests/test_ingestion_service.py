@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from app.application.ports.images import POSTER, POSTER_THUMB, ImageSpec
 from app.application.services.ingestion_service import MovieIngestionService
 from app.application.services.poster_service import PosterService
@@ -73,13 +75,30 @@ class _FakeCache:
         self.invalidated += 1
 
 
+_NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+
+
 class _FakeBroadcast:
     def __init__(self) -> None:
         self.notified: list[Movie] = []
+        self.excluded: list[set[int]] = []
 
-    async def notify_new_movie(self, movie: Movie) -> int:
+    async def notify_new_movie(self, movie: Movie, exclude: object = ()) -> int:
         self.notified.append(movie)
+        self.excluded.append(set(exclude))  # type: ignore[call-overload]
         return 0
+
+
+class _FakeReengagement:
+    """Фейк «сообщим, когда появится»: кто искал — задаётся в тесте."""
+
+    def __init__(self, wishers: set[int] | None = None) -> None:
+        self.wishers = wishers or set()
+        self.movies: list[Movie] = []
+
+    async def notify_wishers(self, movie: Movie, now: datetime) -> set[int]:
+        self.movies.append(movie)
+        return self.wishers
 
 
 class _FakeChannel:
@@ -104,10 +123,11 @@ async def test_ingest_saves_poster_persists_and_notifies() -> None:
     channel = _FakeChannel()
     service = MovieIngestionService(
         movies, _FakeSeasons(), notifier, PosterService(images, posters), cache,
-        broadcast, channel,
+        broadcast, channel, _FakeReengagement(),
     )
 
     movie = await service.ingest(
+        now=_NOW,
         title_kk="Арыстан Патша",
         title_ru="Король Лев",
         title_original="The Lion King",
@@ -144,10 +164,11 @@ async def test_ingest_stores_exactly_one_image() -> None:
     movies, posters, images = _FakeMovies(), _FakePosters(), _FakeImages()
     service = MovieIngestionService(
         movies, _FakeSeasons(), _FakeNotifier(), PosterService(images, posters), _FakeCache(),
-        _FakeBroadcast(), _FakeChannel(),
+        _FakeBroadcast(), _FakeChannel(), _FakeReengagement(),
     )
 
     movie = await service.ingest(
+        now=_NOW,
         title_kk="Наруто",
         title_ru=None,
         title_original="Naruto",
@@ -178,9 +199,11 @@ async def test_ingest_without_notify_keeps_the_queue_silent_but_posts_to_channel
     service = MovieIngestionService(
         movies, _FakeSeasons(), _FakeNotifier(),
         PosterService(_FakeImages(), _FakePosters()), cache, broadcast, channel,
+        _FakeReengagement(),
     )
 
     movie = await service.ingest(
+        now=_NOW,
         title_kk="Тыныш фильм",
         title_ru=None,
         title_original=None,
@@ -217,13 +240,15 @@ async def test_ingest_episode_of_existing_season_reuses_its_fields() -> None:
     seasons = _FakeSeasons([season])
     service = MovieIngestionService(
         movies, seasons, _FakeNotifier(), PosterService(images, posters), _FakeCache(),
-        _FakeBroadcast(), _FakeChannel(),
+        _FakeBroadcast(), _FakeChannel(), _FakeReengagement(),
     )
 
     first = await service.ingest(
+        now=_NOW,
         year=None, rating=None, notify=False, video_file_id="ep1", season_id=9
     )
     second = await service.ingest(
+        now=_NOW,
         year=None, rating=None, notify=False, video_file_id="ep2", season_id=9
     )
 
@@ -245,9 +270,10 @@ async def test_explicit_notification_mode_controls_all_announcements() -> None:
         broadcast, channel, posters = _FakeBroadcast(), _FakeChannel(), _FakePosters()
         service = MovieIngestionService(
             movies, _FakeSeasons(), notifier, PosterService(_FakeImages(), posters),
-            cache, broadcast, channel,
+            cache, broadcast, channel, _FakeReengagement(),
         )
         movie = await service.ingest(
+            now=_NOW,
             title_kk="Тыныш фильм", categories=["anime"], description="сипаттама",
             year=None, rating=None, notify=mode is not NotificationMode.ALL,
             notification_mode=mode, video_file_id="vid", poster_bytes=b"poster",
@@ -269,9 +295,10 @@ async def test_silent_episode_is_saved_without_any_announcements() -> None:
     broadcast, channel = _FakeBroadcast(), _FakeChannel()
     service = MovieIngestionService(
         movies, _FakeSeasons([season]), notifier, PosterService(_FakeImages(), _FakePosters()),
-        cache, broadcast, channel,
+        cache, broadcast, channel, _FakeReengagement(),
     )
     movie = await service.ingest(
+        now=_NOW,
         year=None, rating=None, notify=False, notification_mode=NotificationMode.NONE,
         video_file_id="ep1", season_id=9,
     )
@@ -281,3 +308,21 @@ async def test_silent_episode_is_saved_without_any_announcements() -> None:
     assert notifier.messages == []
     assert broadcast.notified == []
     assert channel.posted == []
+
+
+async def test_ingest_writes_to_wishers_and_skips_them_in_broadcast() -> None:
+    """Искавшие фильм получают личное письмо и не получают общее — второе было бы дублем."""
+    broadcast, reengagement = _FakeBroadcast(), _FakeReengagement({5, 6})
+    service = MovieIngestionService(
+        _FakeMovies(), _FakeSeasons(), _FakeNotifier(),
+        PosterService(_FakeImages(), _FakePosters()), _FakeCache(), broadcast, _FakeChannel(),
+        reengagement,
+    )
+
+    movie = await service.ingest(
+        now=_NOW, title_kk="Гринч", categories=["kids"], description="d", year=None,
+        rating=None, notify=True, video_file_id="v", poster_bytes=b"p",
+    )
+
+    assert reengagement.movies == [movie]
+    assert broadcast.excluded == [{5, 6}]

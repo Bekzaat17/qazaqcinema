@@ -13,6 +13,7 @@ from app.api.deps.rate_limit import rate_limit
 from app.api.schemas.auth import AuthOut
 from app.application.services.activity_service import UserActivityService
 from app.application.services.broadcast_service import BroadcastService
+from app.application.services.referral_service import ReferralService
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
 
@@ -97,3 +98,21 @@ async def set_notifications(
     """Включить/выключить рассылки о новинках для текущего юзера (тумблер в профиле)."""
     await broadcast.set_user_notifications(user.telegram_id, body.enabled)
     return NotificationsOut(notifications_enabled=body.enabled)
+
+
+class ReferralOut(BaseModel):
+    link: str
+    invited: int
+    rewarded: int
+    cap: int
+
+
+@router.get("/referral", response_model=ReferralOut, dependencies=[_read_rate_limited])
+async def my_referral(
+    referrals: FromDishka[ReferralService], user: User = Depends(get_current_user)
+) -> ReferralOut:
+    """Личная ссылка «шақыр досыңды» и сколько по ней пришло и посмотрело."""
+    stats = await referrals.stats(user.telegram_id)
+    return ReferralOut(
+        link=stats.link, invited=stats.invited, rewarded=stats.rewarded, cap=stats.cap
+    )

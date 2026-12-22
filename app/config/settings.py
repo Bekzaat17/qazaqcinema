@@ -120,9 +120,18 @@ class PaymentsConfig(BaseSettings):
     kaspi_number: str = ""   # перевод по номеру
     kaspi_name: str = ""     # имя получателя (рядом с номером)
     kaspi_link: str = ""     # оплата по ссылке Kaspi Pay (pay.kaspi.kz/pay/...)
+    # Ссылки Kaspi Pay с УЖЕ вписанной суммой, по тарифу: «1_day=https://…,1_month=https://…».
+    # По общей ссылке человек вводит сумму сам и ошибается (250 вместо 290); тариф без
+    # своей ссылки платится по общей `kaspi_link`.
+    kaspi_tariff_links: str = ""
     # ИИН/БИН продавца из фискального чека: задан → PDF-чеки проверяются и одобряются
     # автоматически; пусто → все чеки идут админам.
     kaspi_seller_bin: str = ""
+
+    @property
+    def kaspi_links_by_tariff(self) -> dict[str, str]:
+        pairs = (item.split("=", 1) for item in self.kaspi_tariff_links.split(",") if "=" in item)
+        return {slug.strip(): url.strip() for slug, url in pairs if slug.strip() and url.strip()}
 
 
 class ApiConfig(BaseSettings):

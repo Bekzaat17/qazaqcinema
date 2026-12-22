@@ -45,3 +45,22 @@ async def test_link_only_hides_number() -> None:
     assert instruction.kaspi_link == "https://pay.kaspi.kz/pay/x"
     assert instruction.kaspi_number is None
     assert instruction.kaspi_name is None
+
+
+async def test_tariff_link_with_fixed_amount_beats_shared_link() -> None:
+    """Ссылка с суммой тарифа — вводить сумму руками не нужно; без неё — общая."""
+    provider = KaspiManualProvider(
+        "", "", "https://pay.kaspi.kz/pay/any", {"1_month": "https://pay.kaspi.kz/pay/m"}
+    )
+    month = await provider.initiate(1, MONTH)
+    day = await provider.initiate(1, get_tariff("1_day"))  # type: ignore[arg-type]
+
+    assert (month.kaspi_link, month.kaspi_amount_fixed) == ("https://pay.kaspi.kz/pay/m", True)
+    assert (day.kaspi_link, day.kaspi_amount_fixed) == ("https://pay.kaspi.kz/pay/any", False)
+
+
+def test_tariff_links_env_format() -> None:
+    from app.config.settings import PaymentsConfig
+
+    config = PaymentsConfig(kaspi_tariff_links=" 1_day=https://a , 1_month=https://b?x=1,bad")
+    assert config.kaspi_links_by_tariff == {"1_day": "https://a", "1_month": "https://b?x=1"}

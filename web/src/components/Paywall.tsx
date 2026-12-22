@@ -12,7 +12,16 @@ import SubscriptionBenefits from "./SubscriptionBenefits";
 import Sheet from "../ui/Sheet";
 
 /** Реквизиты Kaspi из /initiate: любое поле может быть null → способ скрыт. */
-type KaspiInit = { number: string | null; name: string | null; link: string | null };
+type KaspiInit = {
+  number: string | null;
+  name: string | null;
+  link: string | null;
+  /** Сумма уже вписана в ссылку — вводить руками не нужно. */
+  amountFixed: boolean;
+};
+
+// Сколько людей уже пользуются кинотеатром — округлено вниз, чтобы не устаревало вверх.
+const SOCIAL_PROOF = "5 000+ адам QazaqCinema-ны қолданады";
 
 interface PaywallProps {
   open: boolean;
@@ -59,7 +68,12 @@ export default function Paywall({ open, movie, heading, tariffs, onClose, onPend
     setLoading(true);
     try {
       const init = await api.initiatePayment(slug, "kaspi");
-      setKaspi({ number: init.kaspi_number, name: init.kaspi_name, link: init.kaspi_link });
+      setKaspi({
+        number: init.kaspi_number,
+        name: init.kaspi_name,
+        link: init.kaspi_link,
+        amountFixed: init.kaspi_amount_fixed,
+      });
       setStep("kaspi");
     } catch {
       onError("Төлемді бастау мүмкін болмады");
@@ -120,6 +134,7 @@ export default function Paywall({ open, movie, heading, tariffs, onClose, onPend
             <h2 id="paywall-title" className="text-xl font-extrabold tracking-tight text-text">
               {movie ? `«${movie.title_kk}» көру үшін` : heading ?? "Жазылым рәсімдеу"}
             </h2>
+            <p className="mt-1 text-sm text-muted">{SOCIAL_PROOF}</p>
             <SubscriptionBenefits />
 
             <div className="mt-4 flex flex-col gap-2.5">
@@ -131,31 +146,36 @@ export default function Paywall({ open, movie, heading, tariffs, onClose, onPend
               ))}
             </div>
 
-            <div className="mt-5 flex flex-col gap-2.5">
+            <div className="mt-5">
               <Button variant="kaspi" loading={loading} onClick={startKaspi}>
                 <CreditCard size={18} />
-                Kaspi арқылы төлеу
+                Kaspi арқылы төлеу · {current ? tenge(current.price_kzt) : ""}
               </Button>
-              {/* У акции Stars нет: авто-подписка Stars продлевала бы акционную цену вечно. */}
-              {current && current.price_xtr > 0 && (
-                <Button variant="stars" loading={loading} onClick={startStars}>
-                  <Star size={17} className="fill-star" />
-                  Telegram Stars · {current.price_xtr}
-                </Button>
-              )}
             </div>
             <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-faint">
               <ShieldCheck size={13} />
-              {current && current.price_xtr > 0
-                ? "Kaspi да, Stars да — қолжетімділік бірден ашылады"
-                : "Kaspi чегін жүктеңіз — қолжетімділік бірден ашылады"}
+              Чекті жүктеңіз — қолжетімділік бірден ашылады
             </p>
+            {/* Stars — запасной путь мелкой ссылкой: им почти не платят (Kaspi в Казахстане
+                у всех), а вторая крупная кнопка отвлекала от основной. У акции Stars нет:
+                авто-подписка Stars продлевала бы акционную цену вечно. */}
+            {current && current.price_xtr > 0 && (
+              <button
+                onClick={startStars}
+                disabled={loading}
+                className="mx-auto mt-2 flex items-center gap-1 text-xs text-muted underline-offset-2 active:text-text"
+              >
+                <Star size={12} className="fill-star" />
+                Шетелден бе? Telegram Stars · {current.price_xtr}
+              </button>
+            )}
           </>
         ) : (
           <KaspiStep
             number={kaspi?.number ?? null}
             name={kaspi?.name ?? null}
             link={kaspi?.link ?? null}
+            amountFixed={kaspi?.amountFixed ?? false}
             amountLabel={current ? tenge(current.price_kzt) : ""}
             amountRaw={current?.price_kzt ?? 0}
             loading={loading}
@@ -229,6 +249,7 @@ function KaspiStep({
   number,
   name,
   link,
+  amountFixed,
   amountLabel,
   amountRaw,
   loading,
@@ -238,6 +259,7 @@ function KaspiStep({
   number: string | null;
   name: string | null;
   link: string | null;
+  amountFixed: boolean;
   amountLabel: string;
   amountRaw: number;
   loading: boolean;
@@ -276,6 +298,13 @@ function KaspiStep({
           <span className="text-3xl font-extrabold text-text tabular">{amountLabel}</span>
           <CopyButton copied={copied === "amount"} onClick={() => copy(String(amountRaw), "amount")} />
         </div>
+        {/* Самая частая причина отказа — сумма меньше тарифа: в общей ссылке Kaspi её
+            вводят руками. Ссылка с вписанной суммой эту ошибку исключает. */}
+        <p className={`mt-2 text-xs ${amountFixed && link ? "text-faint" : "text-gold"}`}>
+          {amountFixed && link
+            ? "Сома сілтемеге енгізілген — тек растаңыз."
+            : `Сомасын дәл ${amountLabel} енгізіңіз — аз сома түссе, чек расталмайды.`}
+        </p>
       </div>
 
       {/* Оплата по ссылке (Kaspi Pay) — показываем, если задан PAY_KASPI_LINK. */}

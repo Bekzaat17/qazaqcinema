@@ -129,6 +129,23 @@ class UserRepository(Protocol):
 
     async def upsert(self, user: User) -> User: ...
     async def list_expired(self, now: datetime) -> list[User]: ...
+    async def list_tariff_ending(
+        self, tariff: str, start: datetime, end: datetime
+    ) -> list[int]:
+        """Кому из купивших `tariff` срок кончается в [start, end) и кому можно написать."""
+        ...
+    async def set_referrer(self, telegram_id: int, referrer_id: int) -> bool:
+        """Запомнить пригласившего; False — уже записан другой (ставится один раз)."""
+        ...
+    async def claim_referral_reward(self, telegram_id: int, now: datetime) -> int | None:
+        """Забрать награду за приглашение атомарно: id пригласившего или None (нечего/уже)."""
+        ...
+    async def release_referral_reward(self, telegram_id: int) -> None:
+        """Вернуть награду, если подарок выдать не удалось (следующий просмотр повторит)."""
+        ...
+    async def referral_stats(self, referrer_id: int) -> tuple[int, int]:
+        """(сколько пришло по ссылке, сколько из них уже посмотрели и принесли награду)."""
+        ...
     async def list_notifiable(self) -> list[int]: ...
 
     async def list_weekly_pickers(self, week: date, now: datetime) -> list[int]:
@@ -326,6 +343,14 @@ class SearchQueryRepository(Protocol):
         чего в каталоге нет. Второй ключ сортировки — число разных людей: один
         упорный посетитель, перебирающий написания, не должен обгонять запрос,
         который спросили пятеро.
+        """
+        ...
+
+    async def recent_misses(self, since: datetime) -> list[tuple[int, str]]:
+        """Пары (юзер, запрос) без результата с `since` — тех, кому можно написать.
+
+        Для «сообщим, когда появится»: отключившие рассылки и не открывшие чат с ботом
+        сюда не попадают.
         """
         ...
 

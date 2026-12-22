@@ -85,6 +85,8 @@ from app.application.services.playback_service import PlaybackService
 from app.application.services.playlist_service import PlaylistService
 from app.application.services.poster_service import PosterService
 from app.application.services.quiz_service import QuizService
+from app.application.services.reengagement_service import ReengagementService
+from app.application.services.referral_service import ReferralService
 from app.application.services.riddle_announcement_service import RiddleAnnouncementService
 from app.application.services.seo_service import SeoBuilder
 from app.application.services.series_service import SeriesService
@@ -310,6 +312,7 @@ class AppProvider(Provider):
                 config.payments.kaspi_number,
                 config.payments.kaspi_name,
                 config.payments.kaspi_link,
+                config.payments.kaspi_links_by_tariff,
             ),
             PaymentMethod.STARS: TelegramStarsProvider(bot),
         }
@@ -512,6 +515,26 @@ class RequestProvider(Provider):
         # webapp_url — примитив (как kaspi_number у провайдера), поэтому явный метод,
         # а не auto-wire: сервис получает чистую строку, не весь конфиг.
         return BroadcastService(queue, users, posters, config.bot.webapp_url)
+
+    @provide
+    def reengagement(
+        self,
+        queue: BroadcastQueue,
+        users: UserRepository,
+        payments: PaymentRepository,
+        searches: SearchQueryRepository,
+        lock: Lock,
+        config: AppConfig,
+    ) -> ReengagementService:
+        return ReengagementService(
+            queue, users, payments, searches, lock, config.bot.webapp_url
+        )
+
+    @provide
+    def referrals(
+        self, users: UserRepository, subscriptions: SubscriptionService, config: AppConfig
+    ) -> ReferralService:
+        return ReferralService(users, subscriptions, config.bot.username)
 
 
 def build_container() -> AsyncContainer:

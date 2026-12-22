@@ -15,6 +15,7 @@ import HomeSkeleton from "./components/HomeSkeleton";
 import MovieSheet from "./components/MovieSheet";
 import Paywall from "./components/Paywall";
 import PosterCard from "./components/PosterCard";
+import InviteCard from "./components/InviteCard";
 import PromoBanner from "./components/PromoBanner";
 import ProfileSheet from "./components/ProfileSheet";
 import SearchBar from "./components/SearchBar";
@@ -221,8 +222,10 @@ export default function App() {
   useEffect(() => {
     if (phase !== "ready" || offerHandled.current) return;
     offerHandled.current = true;
-    if (getStartOffer() && showPromo) openPaywall(null);
-  }, [phase, showPromo, openPaywall]);
+    // Не только при акции: напоминание о конце суток ведёт сюда же, и обычный месяц
+    // человеку тоже нужно показать сразу.
+    if (getStartOffer()) openPaywall(null);
+  }, [phase, openPaywall]);
 
   /** Отправка видео. `useWeeklyPick` — согласие потратить неделю (только из шторки). */
   const requestPlay = useCallback(
@@ -468,6 +471,10 @@ export default function App() {
             {shelves.map((shelf) => (
               <Shelf key={shelf.key} shelf={shelf} onSelect={setSelected} />
             ))}
+            {/* «Шақыр досыңды» — под полками: досмотревший главную уже знает, что советовать. */}
+            <div className="px-4 pb-2">
+              <InviteCard />
+            </div>
           </div>
         ))}
 

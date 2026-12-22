@@ -30,6 +30,7 @@ title_original → год → рейтинг → описание → рассы
 from __future__ import annotations
 
 from contextlib import suppress
+from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
 
@@ -728,6 +729,7 @@ async def confirm_add(
             season_id = created_season.id
 
         movie = await ingestion.ingest(
+            now=datetime.now(UTC),
             title_kk=None if season_id is not None else str(data["title_kk"]),
             title_ru=data.get("title_ru"),
             title_original=data.get("title_original"),

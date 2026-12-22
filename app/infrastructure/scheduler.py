@@ -56,6 +56,9 @@
    календарь праздников: список по официальному календарю (закон меняется) и даты айтов по
    ДУМК. Машинную часть — чего в справочнике не хватает — считает `holidays.review_notes`.
 
+11. `day_pass_reminder` (каждые 15 мин) — за 2 часа до конца суточного доступа предложить
+   месяц (акционный, пока он положен). См. `ReengagementService`.
+
 10. `pending_proofs_reminder` (ежечасно, :05) — напоминание админам о чеках, по которым
    решения так и нет. Доступ человеку открыт с момента загрузки чека, поэтому забытая
    заявка — это не «человек ждёт», а неснятый вопрос к оплате. Берёт заявки, чей возраст
@@ -88,6 +91,7 @@ from app.application.services.channel_service import ChannelService
 from app.application.services.content_posting_service import ContentPostingService
 from app.application.services.content_reminder_service import ContentReminderService
 from app.application.services.quiz_service import QuizService
+from app.application.services.reengagement_service import ReengagementService
 from app.application.services.subscription_service import SubscriptionService
 from app.application.services.video_retention_service import VideoRetentionService
 from app.domain.analytics.music_report import render_music_report
@@ -97,6 +101,7 @@ from app.domain.analytics.weekly_report import render_weekly_report
 from app.domain.catalog.daily import TZ
 from app.domain.channel.holidays import POST_TIMES as HOLIDAY_POST_TIMES
 from app.domain.channel.holidays import review_notes
+from app.domain.subscription.reminders import STEP as DAY_PASS_STEP
 from app.infrastructure.db.repositories.music_report import PgMusicReports
 from app.infrastructure.db.repositories.wave import PgWaveStore
 from app.infrastructure.telegram.tag_worker import TagWorker
@@ -104,6 +109,7 @@ from app.infrastructure.telegram.tag_worker import TagWorker
 logger = logging.getLogger(__name__)
 
 EXPIRE_INTERVAL_MINUTES = 15
+DAY_PASS_STEP_MINUTES = int(DAY_PASS_STEP.total_seconds() // 60)
 # Раз в час: выдача живёт 40 ч, до потолка Telegram (48 ч) остаётся запас в 8 часов —
 # поэтому пропуск даже нескольких прогонов не превращает видео в неудаляемое.
 PURGE_VIDEOS_INTERVAL_MINUTES = 60
@@ -341,6 +347,14 @@ async def _content_reminder_job(container: AsyncContainer) -> None:
             logger.info("Напоминание о пополнении каталога доставлено")
 
 
+async def _day_pass_reminder_job(container: AsyncContainer) -> None:
+    async with container() as request_container:
+        service = await request_container.get(ReengagementService)
+        queued = await service.remind_day_pass_ending(datetime.now(UTC))
+        if queued:
+            logger.info("Напоминание о конце суток: %d адресатов", queued)
+
+
 def build_scheduler(
     container: AsyncContainer, *,
     content_reminder_hour: int = 12, content_reminder_minute: int = 45,
@@ -356,6 +370,16 @@ def build_scheduler(
         minutes=EXPIRE_INTERVAL_MINUTES,
         args=[container],
         id="expire_due",
+    )
+    scheduler.add_job(
+        _day_pass_reminder_job,
+        CronTrigger(minute=f"*/{DAY_PASS_STEP_MINUTES}", timezone=REPORT_TZ),
+        args=[container],
+        id="day_pass_reminder",
+        # Окно считается от начала четверти (`reminder_window`), поэтому запоздавший
+        # прогон шлёт ровно тем же людям, что и вовремя, а не теряет четверть.
+        misfire_grace_time=DAY_PASS_STEP_MINUTES * 60 - 60,
+        coalesce=True,
     )
     scheduler.add_job(
         _purge_stale_videos_job,

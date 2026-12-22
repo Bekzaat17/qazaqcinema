@@ -227,3 +227,41 @@ async def test_expire_due_no_expired_users() -> None:
 
     assert count == 0
     assert users.upserted == []
+
+
+class _KnownUsers(_FakeUsers):
+    def __init__(self, user: User) -> None:
+        super().__init__()
+        self._user = user
+
+    async def get_for_update(self, telegram_id: int) -> User | None:
+        return self._user if telegram_id == self._user.telegram_id else None
+
+
+async def test_grant_bonus_extends_without_touching_tariff_or_revenue() -> None:
+    """Подарок продлевает срок, но не пишет `subscribe` и не меняет выбранный тариф."""
+    current = _NOW + timedelta(hours=3)
+    user = User(42, status=UserStatus.ACTIVE, expires_at=current, selected_tariff="1_day")
+    users, notifier, events = _KnownUsers(user), _FakeNotifier(), FakeEvents()
+    service = SubscriptionService(
+        users, notifier, VideoRetentionService(_FakeDeliveries(), notifier), events
+    )
+
+    await service.grant_bonus(42, timedelta(days=1), _NOW, "referral", "🎁 сыйлық")
+    await service.grant_bonus(404, timedelta(days=1), _NOW, "referral", "🎁 сыйлық")
+
+    assert user.expires_at == current + timedelta(days=1)
+    assert user.selected_tariff == "1_day"
+    assert events.kinds_for(42) == [EventKind.BONUS]
+    assert notifier.messages[0][0] == 42 and "сыйлық" in notifier.messages[0][1]
+
+
+async def test_grant_bonus_keeps_pending_review_status() -> None:
+    """Подарок не затирает «чек на проверке» — иначе заявка пропала бы с экрана."""
+    user = User(42, status=UserStatus.PENDING_REVIEW)
+    service = _build(_KnownUsers(user))
+
+    await service.grant_bonus(42, timedelta(days=1), _NOW, "referral", "🎁")
+
+    assert user.status is UserStatus.PENDING_REVIEW
+    assert user.expires_at == _NOW + timedelta(days=1)

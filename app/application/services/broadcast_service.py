@@ -11,6 +11,7 @@ Web App (для кнопки).
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime, timedelta
 
 from app.application.ports.broadcast import BroadcastMessage, BroadcastQueue
@@ -77,13 +78,15 @@ class BroadcastService:
             button_url=button_url,
         )
 
-    async def notify_new_movie(self, movie: Movie) -> int:
+    async def notify_new_movie(self, movie: Movie, exclude: Collection[int] = ()) -> int:
         """Поставить рассылку о новинке всем opted-in. Вернуть число адресатов.
 
         Идемпотентность на уровне вызова: `ingest` зовёт это один раз на фильм и к этому
         моменту уже сбросил кэш каталога → клик из уведомления покажет новинку.
+        `exclude` — кому уже написали лично (искали этот фильм): второе письмо — дубль.
         """
-        audience = await self._users.list_notifiable()
+        skip = set(exclude)
+        audience = [uid for uid in await self._users.list_notifiable() if uid not in skip]
         return await self._queue.enqueue(self._new_movie_message(movie), audience)
 
     async def broadcast_custom(self, text: str) -> int:

@@ -82,6 +82,15 @@ class UserModel(Base):
     is_premium: Mapped[bool] = mapped_column(
         Boolean, server_default=text("false"), nullable=False
     )
+    # Кто пригласил (`domain/subscription/referral`). Ставится один раз, только новичку,
+    # пришедшему по ссылке `ref-<id>`. FK нет: удаление пригласившего не должно ронять
+    # строку приглашённого. Индекс — под счётчик приглашений человека.
+    referred_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    # Когда выдана награда за приглашение (первый просмотр приглашённого). Заполняется
+    # атомарно (`claim_referral_reward`), иначе два параллельных «Көру» наградили бы дважды.
+    referral_rewarded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class FavoriteModel(Base):

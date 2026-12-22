@@ -166,3 +166,17 @@ async def test_paywall_event_without_movie() -> None:
     await UserActivityService(users, events, searches).register_paywall(42, None)
 
     assert events.added == [(42, EventKind.PAYWALL, None)]
+
+
+async def test_start_reports_first_contact_for_referral() -> None:
+    """Засчитать приглашённым можно новичка — и того, кто успел лишь открыть Mini App."""
+    service = UserActivityService(_FakeUsers(), FakeEvents(), FakeSearches())
+    assert await service.register_start(1, None, _NOW, "ref-9")
+
+    opened_app_only = _FakeUsers(User(telegram_id=2))
+    service = UserActivityService(opened_app_only, FakeEvents(), FakeSearches())
+    assert await service.register_start(2, None, _NOW, "ref-9")
+
+    watched = User(telegram_id=3, bot_started_at=_NOW, free_view_used_at=_NOW)
+    service = UserActivityService(_FakeUsers(watched), FakeEvents(), FakeSearches())
+    assert not await service.register_start(3, None, _NOW, "ref-9")

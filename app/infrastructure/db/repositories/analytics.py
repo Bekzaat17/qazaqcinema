@@ -24,6 +24,7 @@ from app.infrastructure.db.models import (
     MilestoneModel,
     SearchQueryModel,
     UserEventModel,
+    UserModel,
 )
 
 logger = logging.getLogger(__name__)
@@ -193,6 +194,21 @@ class PgSearchQueryRepository:
         self, since: datetime, until: datetime, limit: int
     ) -> list[SearchDemand]:
         return await self._top(since, until, limit, missing_only=True)
+
+    async def recent_misses(self, since: datetime) -> list[tuple[int, str]]:
+        stmt = (
+            select(SearchQueryModel.user_id, SearchQueryModel.query)
+            .join(UserModel, UserModel.telegram_id == SearchQueryModel.user_id)
+            .where(
+                SearchQueryModel.found == 0,
+                SearchQueryModel.created_at >= since,
+                UserModel.notifications_enabled.is_(True),
+                UserModel.bot_started_at.is_not(None),
+            )
+            .distinct()
+        )
+        rows = await self._session.execute(stmt)
+        return [(int(user_id), str(query)) for user_id, query in rows]
 
     async def _top(
         self, since: datetime, until: datetime, limit: int, *, missing_only: bool

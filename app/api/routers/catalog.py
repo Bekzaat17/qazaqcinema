@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -22,6 +23,7 @@ from app.application.ports.catalog_cache import CatalogCache
 from app.application.ports.repositories import SortDir, SortField
 from app.application.services.catalog_service import CatalogService
 from app.application.services.playback_service import PlaybackOutcome, PlaybackService
+from app.application.services.referral_service import ReferralService
 from app.domain.catalog.daily import day_index
 from app.domain.entities.user import User
 
@@ -48,6 +50,8 @@ _CATEGORIES_ADAPTER = TypeAdapter(list[CategoryCountOut])
 # Щедро (≈10 rps/IP): останавливает выкачку тысяч id, но не мешает живому юзеру и не
 # бьёт по общему CGNAT-IP мобильной сети. Покрывает и /play (лежит в этом роутере).
 _rate_limited = Depends(rate_limit(limit=100, window_seconds=10, scope="catalog"))
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/movies",
@@ -184,6 +188,7 @@ async def get_movie(
 async def play_movie(
     movie_id: int,
     playback: FromDishka[PlaybackService],
+    referrals: FromDishka[ReferralService],
     use_weekly_pick: bool = Query(
         False,
         description="Потратить недельный бесплатный выбор (юзер подтвердил в шторке)",
@@ -199,9 +204,8 @@ async def play_movie(
     что выбор один на неделю: без него он сгорал бы от случайного перехода (deep-link на
     фильм), и человек узнал бы о нём, только потеряв.
     """
-    outcome = await playback.deliver(
-        user, movie_id, datetime.now(UTC), use_weekly_pick=use_weekly_pick
-    )
+    now = datetime.now(UTC)
+    outcome = await playback.deliver(user, movie_id, now, use_weekly_pick=use_weekly_pick)
     if outcome is PlaybackOutcome.NEED_CHANNEL:
         # Тоже 403, но с другим detail: фронт показывает не пэйволл, а «подпишитесь на
         # канал» с кнопкой и «Тексеру». Продавать человеку то, что он может получить
@@ -223,6 +227,12 @@ async def play_movie(
         raise HTTPException(
             status_code=503, detail="try_later", headers={"Retry-After": "5"}
         )
+    # Первый просмотр приглашённого — награда обоим. Видео уже ушло: сбой награды не
+    # должен превращать удачную выдачу в ошибку на экране.
+    try:
+        await referrals.reward_first_play(user.telegram_id, now)
+    except Exception:
+        logger.exception("Не удалось выдать награду за приглашение юзеру %s", user.telegram_id)
     return PlayOut(
         status="sent",
         gift=outcome is PlaybackOutcome.GIFT_DELIVERED,

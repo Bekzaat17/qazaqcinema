@@ -19,6 +19,7 @@ from app.application.services.music_delivery_service import (
     MusicDeliveryService,
     SendOutcome,
 )
+from app.application.services.referral_service import ReferralService
 from app.bot.handlers.music import MUSIC_GREETING
 from app.bot.keyboards.common import movie_keyboard, music_keyboard, webapp_keyboard
 from app.config.settings import AppConfig
@@ -69,6 +70,7 @@ async def handle_start(
     activity: FromDishka[UserActivityService],
     catalog: FromDishka[CatalogService],
     music_delivery: FromDishka[MusicDeliveryService],
+    referrals: FromDishka[ReferralService],
 ) -> None:
     # Фиксируем контакт: до этого юзер попадал в БД только открыв Mini App, и нажавшие
     # /start (в т.ч. пришедшие из поиска/SEO) в статистике не существовали.
@@ -77,10 +79,12 @@ async def handle_start(
     # новинок в `MovieIngestionService.ingest`).
     if message.from_user is not None:
         try:
-            await activity.register_start(
+            first_contact = await activity.register_start(
                 message.from_user.id, message.from_user.username, datetime.now(UTC),
                 command.args,
             )
+            if first_contact:
+                await referrals.register(message.from_user.id, command.args)
         except Exception:
             logger.exception("Не удалось зафиксировать /start юзера %s", message.from_user.id)
     # Ссылка на фильм из канала или с сайта (`start=[<источник>-]m_<id>`): отвечаем кнопкой

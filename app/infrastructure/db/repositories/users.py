@@ -111,6 +111,61 @@ class PgUserRepository:
         result = await self._session.scalars(stmt)
         return [_user_to_domain(model) for model in result]
 
+    async def list_tariff_ending(
+        self, tariff: str, start: datetime, end: datetime
+    ) -> list[int]:
+        stmt = select(UserModel.telegram_id).where(
+            UserModel.status == UserStatus.ACTIVE.value,
+            UserModel.selected_tariff == tariff,
+            UserModel.expires_at >= start,
+            UserModel.expires_at < end,
+            UserModel.notifications_enabled.is_(True),
+            UserModel.bot_started_at.is_not(None),
+        )
+        return list(await self._session.scalars(stmt))
+
+    async def set_referrer(self, telegram_id: int, referrer_id: int) -> bool:
+        stmt = (
+            update(UserModel)
+            .where(UserModel.telegram_id == telegram_id, UserModel.referred_by.is_(None))
+            .values(referred_by=referrer_id)
+        )
+        changed = await rowcount(self._session, stmt) == 1
+        await self._session.commit()
+        return changed
+
+    async def claim_referral_reward(self, telegram_id: int, now: datetime) -> int | None:
+        stmt = (
+            update(UserModel)
+            .where(
+                UserModel.telegram_id == telegram_id,
+                UserModel.referred_by.is_not(None),
+                UserModel.referral_rewarded_at.is_(None),
+            )
+            .values(referral_rewarded_at=now)
+            .returning(UserModel.referred_by)
+        )
+        referrer = (await self._session.execute(stmt)).scalar_one_or_none()
+        await self._session.commit()
+        return referrer
+
+    async def release_referral_reward(self, telegram_id: int) -> None:
+        stmt = (
+            update(UserModel)
+            .where(UserModel.telegram_id == telegram_id)
+            .values(referral_rewarded_at=None)
+        )
+        await self._session.execute(stmt)
+        await self._session.commit()
+
+    async def referral_stats(self, referrer_id: int) -> tuple[int, int]:
+        stmt = select(
+            func.count(),
+            func.count(UserModel.referral_rewarded_at),
+        ).where(UserModel.referred_by == referrer_id)
+        invited, rewarded = (await self._session.execute(stmt)).one()
+        return int(invited), int(rewarded)
+
     async def set_bot_started(self, telegram_id: int, at: datetime | None) -> None:
         """Отметить, что чат с ботом открыт (`/start`), либо снять факт при недоставке.
 

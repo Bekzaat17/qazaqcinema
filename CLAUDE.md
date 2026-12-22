@@ -342,7 +342,23 @@ Git: коммитить и пушить прямо в `main`, без фича-в
   генератор PDF — чеки пойдут людям с пометкой «PDF Kaspi-де жасалмаған», дописать строку.
 - Kaspi: два способа по заполненности env — `PAY_KASPI_NUMBER` (перевод по номеру) и
   `PAY_KASPI_LINK` (Kaspi Pay). Пусто → способ скрыт на пэйволле. Чек → `payment_requests` →
-  админам карточка с ✅/❌ (`ModerationService`).
+  админам карточка с ✅/❌ (`ModerationService`). `PAY_KASPI_TARIFF_LINKS`
+  (`1_day=https://…,1_month=…`) — ссылки с уже вписанной суммой: по общей ссылке сумму
+  вводят руками и недоплачивают. Тариф без своей ссылки платится по общей.
+- **Возвраты** (`ReengagementService`, через `BroadcastQueue`): (1) джоб `day_pass_reminder`
+  каждые 15 мин — за 2 ч до конца суток (`selected_tariff=1_day`) предлагает месяц, акционный
+  пока положен, кнопка `?offer=1`; окно от начала четверти (`domain/subscription/reminders`),
+  поэтому запоздавший прогон не дублирует. (2) «Сообщим, когда появится»: при `/add` (в т.ч.
+  «только канал», кроме NONE) пишем тем, кто за 60 дней искал фильм и не нашёл
+  (`search_queries.found=0`, совпадение по префиксам слов — `domain/catalog/wishes`); из общей
+  рассылки о новинке они исключаются. Серии — только первая.
+- **Приведи друга** (`domain/subscription/referral`, `ReferralService`): ссылка
+  `t.me/<бот>?start=ref-<id>`, пригласивший пишется только НОВИЧКУ на первом /start
+  (`users.referred_by`). Награда — сутки обоим за ПЕРВЫЙ доставленный фильм приглашённого
+  (`claim_referral_reward` атомарно, `users.referral_rewarded_at`), у пригласившего потолок
+  `REFERRER_CAP`. Подарок — `SubscriptionService.grant_bonus`: событие `bonus`, не
+  `subscribe` (в выручку не попадает), тариф не меняется. Фронт: `InviteCard` (главная и
+  профиль), `GET /api/me/referral`, шаринг через `t.me/share/url`.
 - Stars: `currency="XTR"`, `provider_token=""`, сумма = число звёзд, `subscription_period=2592000`
   (единственный допустимый). Активация только на `successful_payment`; payload `<user_id>:<slug>`.
 - `payment_requests` — единая аудит-таблица по всем способам (`proof_file_id` у Kaspi,

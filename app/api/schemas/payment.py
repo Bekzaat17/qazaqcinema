@@ -31,6 +31,7 @@ class PaymentInitOut(BaseModel):
     kaspi_number: str | None = None
     kaspi_name: str | None = None
     kaspi_link: str | None = None
+    kaspi_amount_fixed: bool = False
     invoice_url: str | None = None
     payload: str | None = None
 
@@ -41,6 +42,7 @@ class PaymentInitOut(BaseModel):
             kaspi_number=instruction.kaspi_number,
             kaspi_name=instruction.kaspi_name,
             kaspi_link=instruction.kaspi_link,
+            kaspi_amount_fixed=instruction.kaspi_amount_fixed,
             invoice_url=instruction.invoice_url,
             payload=instruction.payload,
         )

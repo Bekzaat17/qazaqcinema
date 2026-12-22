@@ -33,8 +33,13 @@ class UserActivityService:
 
     async def register_start(
         self, telegram_id: int, username: str | None, now: datetime, payload: str | None = None
-    ) -> None:
+    ) -> bool:
         """Нажал /start: завести юзера (если новый), освежить хэндл, записать событие.
+
+        Вернуть True, если это первый настоящий контакт: юзера не было, либо он только
+        открывал Mini App (запись есть), но чата с ботом и подарочного фильма у него ещё не
+        было. Только такого можно засчитать приглашённым: друг по ссылке часто жмёт кнопку
+        меню раньше START, и строка к /start уже заведена.
 
         Здесь же фиксируем главный технический факт — чат с ботом открыт. Telegram не даёт
         боту написать первым, поэтому до /start кинотеатр для человека витрина без выдачи:
@@ -44,6 +49,9 @@ class UserActivityService:
         `payload` — то, что пришло после `/start`; в журнал идёт только метка источника.
         """
         user = await self._users.get(telegram_id)
+        first_contact = user is None or (
+            user.bot_started_at is None and user.free_view_used_at is None
+        )
         if user is None:
             # Новый: статус NEW, подписки нет. Только здесь можно слать «пустого» User —
             # для существующего это затёрло бы `status`/`expires_at` (upsert пишет их
@@ -59,6 +67,7 @@ class UserActivityService:
         # обязан идти после upsert — строки до неё ещё нет.
         await self._users.set_bot_started(telegram_id, now)
         await self._events.add(telegram_id, EventKind.START, meta=link_source(payload))
+        return first_contact
 
     async def register_write_access(
         self, telegram_id: int, now: datetime, source: str

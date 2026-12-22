@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.application.ports.repositories import UserEventRepository, UserRepository
 from app.application.ports.telegram import TelegramNotifier
@@ -84,6 +84,32 @@ class SubscriptionService:
             user.telegram_id, _activated_dm(tariff, user.expires_at)
         )
         return saved
+
+    async def grant_bonus(
+        self, telegram_id: int, duration: timedelta, now: datetime, reason: str, message: str
+    ) -> None:
+        """Подарить срок не за оплату (награда за приглашение): продлить и сообщить.
+
+        Не через `activate`: тот пишет `subscribe` — событие оплаты, — и подарок попал бы
+        в выручку отчётов. Здесь своё событие `bonus`, а выбранный тариф не трогаем.
+        """
+        user = await self._users.get_for_update(telegram_id)
+        if user is None:
+            return
+        base = user.expires_at if user.expires_at and user.expires_at > now else now
+        user.expires_at = base + duration
+        # «Чек на проверке» не затираем: иначе по концу подарка `expire_due` перевёл бы
+        # человека в EXPIRED и заявка пропала бы с экрана. Срок всё равно продлён —
+        # одобрение чека (`activate`) посчитает месяц уже от конца подарка.
+        if user.status is not UserStatus.PENDING_REVIEW:
+            user.status = UserStatus.ACTIVE
+        await self._users.upsert(user)
+        await self._events.add(telegram_id, EventKind.BONUS, meta=reason)
+        until = f"{user.expires_at.astimezone(TZ):%d.%m.%Y %H:%M}"
+        try:
+            await self._notifier.notify_user(telegram_id, f"{message}\n🕒 {until} дейін ашық.")
+        except Exception:
+            logger.warning("Не удалось уведомить %s о подарочном сроке", telegram_id)
 
     async def revoke(self, user: User, tariff: Tariff, now: datetime) -> User:
         """Забрать доступ, выданный авансом: модератор отклонил чек.

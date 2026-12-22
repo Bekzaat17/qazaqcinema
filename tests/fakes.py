@@ -74,6 +74,9 @@ class FakeSearches:
     ) -> list[SearchDemand]:
         return self._group([row for row in self.added if row[2] == 0], limit)
 
+    async def recent_misses(self, since: datetime) -> list[tuple[int, str]]:
+        return sorted({(uid, q) for uid, q, found in self.added if found == 0})
+
     @staticmethod
     def _group(rows: list[tuple[int, str, int]], limit: int) -> list[SearchDemand]:
         by_query: dict[str, list[int]] = {}
