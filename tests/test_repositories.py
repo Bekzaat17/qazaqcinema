@@ -355,6 +355,42 @@ async def test_payment_lifecycle(session: AsyncSession) -> None:
     assert updated.reviewed_at is not None
 
 
+async def test_payment_receipt_fields_round_trip_and_mark_tariffs_used(
+    session: AsyncSession,
+) -> None:
+    """Номер чека виден как «уже присылали», а отклонённая заявка акцию не тратит."""
+    await PgUserRepository(session).upsert(User(telegram_id=31))
+    repo = PgPaymentRepository(session)
+    now = datetime.now(UTC)
+
+    auto = await repo.add(
+        PaymentRequest(
+            user_id=31,
+            tariff="1_month_promo",
+            method=PaymentMethod.KASPI,
+            status=PaymentStatus.APPROVED,
+            reviewed_at=now,
+            receipt_no="19205646952",
+            receipt_amount=990,
+            auto_approved=True,
+        )
+    )
+    stored = await repo.get(auto.id)  # type: ignore[arg-type]
+    assert stored is not None
+    assert (stored.receipt_no, stored.receipt_amount, stored.auto_approved) == (
+        "19205646952", 990, True
+    )
+    assert stored.reviewed_at is not None
+    assert await repo.receipt_used("19205646952")
+    assert not await repo.receipt_used("1")
+
+    rejected = await repo.add(
+        PaymentRequest(user_id=31, tariff="1_day", method=PaymentMethod.KASPI)
+    )
+    await repo.set_status(rejected.id, PaymentStatus.REJECTED, now)  # type: ignore[arg-type]
+    assert await repo.used_tariffs(31) == {"1_month_promo"}
+
+
 async def test_payment_grant_mark_reject_count_and_pending_window(
     session: AsyncSession,
 ) -> None:

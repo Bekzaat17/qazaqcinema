@@ -5,8 +5,8 @@ from datetime import timedelta
 from app.domain.tariffs.catalog import all_tariffs, get_tariff
 
 
-def test_two_tariffs_present() -> None:
-    assert {t.slug for t in all_tariffs()} == {"1_day", "1_month"}
+def test_base_tariffs_and_promo_present() -> None:
+    assert {t.slug for t in all_tariffs()} == {"1_day", "1_month", "1_month_promo"}
 
 
 def test_prices_match_prd() -> None:

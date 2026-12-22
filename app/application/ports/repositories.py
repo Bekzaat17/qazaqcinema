@@ -384,6 +384,18 @@ class PaymentRepository(Protocol):
         """
         ...
 
+    async def receipt_used(self, receipt_no: str) -> bool:
+        """Присылали ли уже чек Kaspi с этим номером (в любой заявке, любого статуса)."""
+        ...
+
+    async def used_tariffs(self, user_id: int) -> set[str]:
+        """Тарифы, на которые у человека есть НЕ отклонённые заявки.
+
+        По ним гасится акция «один раз на человека»: отклонённая заявка право не тратит —
+        человек ошибся файлом и должен суметь заплатить ещё раз.
+        """
+        ...
+
     async def list_pending_aged(
         self, older_than: datetime, newer_than: datetime
     ) -> list[PaymentRequest]:

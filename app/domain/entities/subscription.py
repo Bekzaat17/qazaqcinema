@@ -27,4 +27,10 @@ class PaymentRequest:
     # Модерация читает это поле: ✅ по выданной заявке не выдаёт подписку второй раз,
     # ❌ по ней — забирает доступ обратно.
     granted_at: datetime | None = None
+    # Kaspi PDF: номер фискального чека (без «QR») и уплаченная по нему сумма. Номер
+    # уникален — по нему ловится повторно присланный чек. У фото и Stars — None.
+    receipt_no: str | None = None
+    receipt_amount: int | None = None
+    # Одобрено автоматической проверкой чека, без человека.
+    auto_approved: bool = False
     id: int | None = None

@@ -257,6 +257,9 @@ export interface Tariff {
   price_xtr: number;
   days: number;
   recurring: boolean;
+  /** Акция: зачёркнутая цена «было» и до какого момента действует; у обычного — null. */
+  full_price_kzt: number | null;
+  available_until: string | null;
 }
 
 export type PaymentMethod = "kaspi" | "stars";

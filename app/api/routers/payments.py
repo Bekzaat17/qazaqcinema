@@ -7,18 +7,20 @@ from datetime import UTC, datetime
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
-from app.api.deps.auth import get_current_user
+from app.api.deps.auth import get_current_user, get_optional_user
 from app.api.deps.rate_limit import rate_limit
 from app.api.schemas.payment import PaymentInitIn, PaymentInitOut, ProofAccepted
 from app.api.schemas.tariff import TariffOut
+from app.application.services.activity_service import UserActivityService
 from app.application.services.payment_service import (
     PaymentService,
+    TariffUnavailableError,
     UnknownTariffError,
     UnsupportedMethodError,
 )
 from app.domain.entities.enums import UserStatus
 from app.domain.entities.user import User
-from app.domain.tariffs.catalog import all_tariffs
+from app.domain.tariffs.catalog import offered_tariffs
 
 router = APIRouter(prefix="/api/payments", tags=["payments"], route_class=DishkaRoute)
 
@@ -31,24 +33,33 @@ _proof_rate_limited = Depends(rate_limit(limit=15, window_seconds=300, scope="pa
 
 
 @router.get("/tariffs", response_model=list[TariffOut])
-async def list_tariffs() -> list[TariffOut]:
-    return [TariffOut.from_domain(tariff) for tariff in all_tariffs()]
+async def list_tariffs(
+    payments: FromDishka[PaymentService],
+    user: User | None = Depends(get_optional_user),
+) -> list[TariffOut]:
+    """Что человеку продаётся сейчас: акция в срок и, если она уже куплена, — без неё."""
+    used = await payments.used_tariffs(user.telegram_id) if user else set()
+    return [TariffOut.from_domain(t) for t in offered_tariffs(datetime.now(UTC), used)]
 
 
 @router.post("/initiate", response_model=PaymentInitOut, dependencies=[_initiate_rate_limited])
 async def initiate_payment(
     body: PaymentInitIn,
     payments: FromDishka[PaymentService],
+    activity: FromDishka[UserActivityService],
     user: User = Depends(get_current_user),
 ) -> PaymentInitOut:
     try:
         instruction = await payments.initiate(
-            user_id=user.telegram_id, tariff_slug=body.tariff, method=body.method
+            user.telegram_id, body.tariff, body.method, datetime.now(UTC)
         )
     except UnknownTariffError:
         raise HTTPException(status_code=400, detail="unknown_tariff") from None
     except UnsupportedMethodError:
         raise HTTPException(status_code=400, detail="unsupported_method") from None
+    except TariffUnavailableError:
+        raise HTTPException(status_code=409, detail="tariff_unavailable") from None
+    await activity.register_checkout(user.telegram_id, body.tariff, body.method.value)
     return PaymentInitOut.from_domain(instruction)
 
 
@@ -85,6 +96,8 @@ async def submit_proof(
         )
     except UnknownTariffError:
         raise HTTPException(status_code=400, detail="unknown_tariff") from None
+    except TariffUnavailableError:
+        raise HTTPException(status_code=409, detail="tariff_unavailable") from None
     if request is None:
         raise HTTPException(status_code=409, detail="subscription_active")
     assert request.id is not None

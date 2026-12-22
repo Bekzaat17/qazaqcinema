@@ -5,7 +5,7 @@ import { ChevronLeft, CreditCard, Check, Copy, ExternalLink, ShieldCheck, Star, 
 import { useMemo, useRef, useState } from "react";
 
 import { ApiError, api, type Movie, type Tariff, type UserStatus } from "../lib/api";
-import { perDay, tenge } from "../lib/format";
+import { perDay, promoTariff, tenge, untilLabel } from "../lib/format";
 import { haptic, openInvoice, openLink } from "../lib/telegram";
 import Button from "../ui/Button";
 import SubscriptionBenefits from "./SubscriptionBenefits";
@@ -34,10 +34,12 @@ export default function Paywall({ open, movie, heading, tariffs, onClose, onPend
   const [loading, setLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // Тариф по умолчанию — помесячный (recurring), иначе первый.
+  // Тариф по умолчанию — акция, затем помесячный (recurring), иначе первый.
   const slug = useMemo(() => {
-    if (selected) return selected;
-    return tariffs.find((t) => t.recurring)?.slug ?? tariffs[0]?.slug ?? "";
+    if (selected && tariffs.some((t) => t.slug === selected)) return selected;
+    return (
+      promoTariff(tariffs)?.slug ?? tariffs.find((t) => t.recurring)?.slug ?? tariffs[0]?.slug ?? ""
+    );
   }, [selected, tariffs]);
   const current = tariffs.find((t) => t.slug === slug);
 
@@ -134,14 +136,19 @@ export default function Paywall({ open, movie, heading, tariffs, onClose, onPend
                 <CreditCard size={18} />
                 Kaspi арқылы төлеу
               </Button>
-              <Button variant="stars" loading={loading} onClick={startStars}>
-                <Star size={17} className="fill-star" />
-                Telegram Stars {current ? `· ${current.price_xtr}` : ""}
-              </Button>
+              {/* У акции Stars нет: авто-подписка Stars продлевала бы акционную цену вечно. */}
+              {current && current.price_xtr > 0 && (
+                <Button variant="stars" loading={loading} onClick={startStars}>
+                  <Star size={17} className="fill-star" />
+                  Telegram Stars · {current.price_xtr}
+                </Button>
+              )}
             </div>
             <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-faint">
               <ShieldCheck size={13} />
-              Kaspi да, Stars да — қолжетімділік бірден ашылады
+              {current && current.price_xtr > 0
+                ? "Kaspi да, Stars да — қолжетімділік бірден ашылады"
+                : "Kaspi чегін жүктеңіз — қолжетімділік бірден ашылады"}
             </p>
           </>
         ) : (
@@ -175,6 +182,7 @@ export default function Paywall({ open, movie, heading, tariffs, onClose, onPend
 
 function TariffCard({ tariff, active, onSelect }: { tariff: Tariff; active: boolean; onSelect: () => void }) {
   const best = tariff.days >= 30;
+  const promo = tariff.full_price_kzt !== null;
   return (
     <button
       onClick={onSelect}
@@ -184,10 +192,22 @@ function TariffCard({ tariff, active, onSelect }: { tariff: Tariff; active: bool
     >
       <div>
         <p className="font-semibold text-text">{tariff.title_kk}</p>
-        {best && <p className="mt-0.5 text-xs text-brand">{perDay(tariff.price_kzt, tariff.days)}</p>}
+        {best && (
+          <p className="mt-0.5 text-xs text-brand">
+            {perDay(tariff.price_kzt, tariff.days)}
+            {promo && tariff.available_until && ` · ${untilLabel(tariff.available_until)}`}
+          </p>
+        )}
       </div>
       <div className="flex items-center gap-3">
-        <span className="text-lg font-bold text-text tabular">{tenge(tariff.price_kzt)}</span>
+        <span className="flex flex-col items-end leading-tight">
+          {promo && (
+            <span className="text-xs text-faint line-through tabular">
+              {tenge(tariff.full_price_kzt ?? 0)}
+            </span>
+          )}
+          <span className="text-lg font-bold text-text tabular">{tenge(tariff.price_kzt)}</span>
+        </span>
         <span
           className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${
             active ? "border-brand bg-brand" : "border-faint"
@@ -198,7 +218,7 @@ function TariffCard({ tariff, active, onSelect }: { tariff: Tariff; active: bool
       </div>
       {best && (
         <span className="absolute -top-2 right-4 rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-          Ең тиімді
+          {promo ? "Жаңа жылдық баға" : "Ең тиімді"}
         </span>
       )}
     </button>

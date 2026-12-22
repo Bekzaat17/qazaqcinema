@@ -99,6 +99,7 @@ from app.domain.channel.cards import style_for_channel
 from app.domain.channel.content.kinds import ContentKind
 from app.domain.channel.content.render import RENDERERS, ContentRenderer
 from app.domain.entities.enums import PaymentMethod
+from app.domain.payments.kaspi_receipt import ReceiptRules
 from app.infrastructure.analytics.admin_filter import (
     AdminBlindEventRepository,
     AdminBlindSearchRepository,
@@ -144,6 +145,7 @@ from app.infrastructure.images.cards_pillow import PillowCardRenderer
 from app.infrastructure.images.pillow import PillowImageProcessor
 from app.infrastructure.music_charts import KworbCharts
 from app.infrastructure.payments.kaspi import KaspiManualProvider
+from app.infrastructure.payments.pdf_receipts import PypdfReceiptReader
 from app.infrastructure.payments.stars import TelegramStarsProvider
 from app.infrastructure.storage.local import LocalPosterStorage
 from app.infrastructure.telegram.channel import (
@@ -380,7 +382,24 @@ class RequestProvider(Provider):
     playback = provide(PlaybackService)
     retention = provide(VideoRetentionService)  # чистка видео: ежечасный джоб + истечение
     subscription = provide(SubscriptionService)
-    payment = provide(PaymentService)
+    @provide
+    def payment(
+        self,
+        providers: Mapping[PaymentMethod, PaymentProvider],
+        payments: PaymentRepository,
+        users: UserRepository,
+        notifier: TelegramNotifier,
+        subscription: SubscriptionService,
+        config: AppConfig,
+    ) -> PaymentService:
+        # Автопроверка чеков Kaspi включается БИН-ом продавца: без него сверять получателя
+        # не с чем, и все чеки идут людям, как раньше.
+        seller_bin = config.payments.kaspi_seller_bin
+        rules = ReceiptRules(seller_bin=seller_bin) if seller_bin else None
+        return PaymentService(
+            providers, payments, users, notifier, subscription, PypdfReceiptReader(), rules
+        )
+
     moderation = provide(PaymentModerationService)
     support = provide(SupportService)  # обращения из Mini App → в личку админам
     support_access = provide(SupportAccessService)

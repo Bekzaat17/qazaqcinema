@@ -33,6 +33,8 @@ dependencies = [
     "pydantic-settings>=2.7",
     # --- контент канала ---
     "pyyaml>=6.0",                   # сидер: content/*.yaml → пул контента канала
+    # --- оплата ---
+    "pypdf>=5.1",                    # текст PDF-чека Kaspi для автоматической проверки
 ]
 
 [project.optional-dependencies]

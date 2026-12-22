@@ -12,22 +12,36 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from app.application.ports.payments import PaymentInstruction
+from app.application.ports.receipts import ReceiptDocument
 from app.application.ports.telegram import ProofRef
 from app.application.services.payment_service import (
     REJECT_LIMIT,
     PaymentService,
+    TariffUnavailableError,
     UnknownTariffError,
     UnsupportedMethodError,
 )
 from app.domain.entities.enums import PaymentMethod, PaymentStatus, UserStatus
 from app.domain.entities.subscription import PaymentRequest
 from app.domain.entities.user import User
+from app.domain.payments.kaspi_receipt import ReceiptRules
 from app.domain.tariffs.catalog import get_tariff
 from app.domain.tariffs.tariff import Tariff
 
 MONTH = get_tariff("1_month")
 assert MONTH is not None
-_NOW = datetime(2026, 6, 29, tzinfo=UTC)
+_NOW = datetime(2026, 12, 20, 17, 30, tzinfo=UTC)  # 22:30 по Астане
+_BIN = "990602400437"
+
+
+def _kaspi_pdf(amount: str = "290", seller: str = _BIN, number: str = "19205646952") -> str:
+    """Текст фискального чека Kaspi: оплачено 20.12.2026 в 22:27 по Астане."""
+    return (
+        "Фискальный чек\nОплата совершена\n"
+        f"{amount} ₸\nQazaqcinema\n№ чека QR{number}\n"
+        "Дата и время\nпо Астане\n20.12.2026 22:27\n"
+        f"ИИН/БИН продавца {seller}\nФП 928719944989\n"
+    )
 
 
 class _FakeKaspiProvider:
@@ -43,10 +57,20 @@ class _FakeKaspiProvider:
 
 
 class _FakePayments:
-    def __init__(self, rejected: int = 0) -> None:
+    def __init__(
+        self, rejected: int = 0, used: set[str] | None = None, receipts: set[str] | None = None
+    ) -> None:
         self.added: list[PaymentRequest] = []
         self.granted: list[tuple[int, datetime]] = []
         self._rejected = rejected
+        self._used = used or set()
+        self._receipts = receipts or set()
+
+    async def receipt_used(self, receipt_no: str) -> bool:
+        return receipt_no in self._receipts | {r.receipt_no for r in self.added}
+
+    async def used_tariffs(self, user_id: int) -> set[str]:
+        return self._used | {r.tariff for r in self.added if r.status is not PaymentStatus.REJECTED}
 
     async def add(self, request: PaymentRequest) -> PaymentRequest:
         request.id = len(self.added) + 1
@@ -73,6 +97,13 @@ class _FakeNotifier:
     def __init__(self) -> None:
         self.ack: list[tuple[int, bytes, str, str, str]] = []
         self.admin: list[tuple[int, int, str | None, str, ProofRef, bool]] = []
+        self.notes: list[tuple[str, ...]] = []
+        self.info: list[str] = []
+
+    async def notify_admins(
+        self, text: str, *, user_id: int | None = None, username: str | None = None
+    ) -> None:
+        self.info.append(text)
 
     async def acknowledge_payment_proof(
         self, telegram_id: int, proof: bytes, caption: str, *, filename: str, content_type: str
@@ -89,8 +120,10 @@ class _FakeNotifier:
         tariff_title: str,
         proof: ProofRef,
         access_open: bool,
+        notes: tuple[str, ...] = (),
     ) -> None:
         self.admin.append((request_id, user_id, username, tariff_title, proof, access_open))
+        self.notes.append(notes)
 
 
 class _FakeSubscription:
@@ -106,24 +139,44 @@ class _FakeSubscription:
         return user
 
 
+class _FakeReader:
+    def __init__(self, text: str | None, generator: str = "Typst 0.15.1") -> None:
+        self._doc = None if text is None else ReceiptDocument(text, generator)
+
+    async def read_pdf(self, data: bytes) -> ReceiptDocument | None:
+        return self._doc
+
+
 def _service(
     providers: dict[PaymentMethod, _FakeKaspiProvider] | None = None,
     rejected: int = 0,
+    *,
+    pdf_text: str | None = None,
+    used: set[str] | None = None,
+    receipts: set[str] | None = None,
 ) -> tuple[PaymentService, _FakePayments, _FakeUsers, _FakeNotifier, _FakeSubscription]:
-    payments = _FakePayments(rejected)
+    payments = _FakePayments(rejected, used, receipts)
     users = _FakeUsers()
     notifier = _FakeNotifier()
     subscription = _FakeSubscription()
     if providers is None:
         providers = {PaymentMethod.KASPI: _FakeKaspiProvider()}
-    service = PaymentService(providers, payments, users, notifier, subscription)  # type: ignore[arg-type]
+    service = PaymentService(
+        providers,  # type: ignore[arg-type]
+        payments,  # type: ignore[arg-type]
+        users,  # type: ignore[arg-type]
+        notifier,  # type: ignore[arg-type]
+        subscription,  # type: ignore[arg-type]
+        _FakeReader(pdf_text),
+        ReceiptRules(seller_bin=_BIN),
+    )
     return service, payments, users, notifier, subscription
 
 
 async def test_initiate_returns_kaspi_instruction() -> None:
     service, *_ = _service()
 
-    instruction = await service.initiate(42, "1_month", PaymentMethod.KASPI)
+    instruction = await service.initiate(42, "1_month", PaymentMethod.KASPI, _NOW)
 
     assert instruction.method is PaymentMethod.KASPI
     assert instruction.kaspi_number == "87010000000"
@@ -134,7 +187,7 @@ async def test_initiate_unknown_tariff_raises() -> None:
     service, *_ = _service()
 
     with pytest.raises(UnknownTariffError):
-        await service.initiate(42, "nope", PaymentMethod.KASPI)
+        await service.initiate(42, "nope", PaymentMethod.KASPI, _NOW)
 
 
 async def test_initiate_unsupported_method_raises() -> None:
@@ -142,7 +195,7 @@ async def test_initiate_unsupported_method_raises() -> None:
     service, *_ = _service(providers={PaymentMethod.KASPI: _FakeKaspiProvider()})
 
     with pytest.raises(UnsupportedMethodError):
-        await service.initiate(42, "1_month", PaymentMethod.STARS)
+        await service.initiate(42, "1_month", PaymentMethod.STARS, _NOW)
 
 
 async def test_submit_proof_opens_access_immediately() -> None:
@@ -268,3 +321,117 @@ async def test_submit_proof_unknown_tariff_raises_before_side_effects() -> None:
     assert users.upserted == []
     assert notifier.ack == []
     assert subscription.activated == []
+
+
+async def _send_pdf(service: PaymentService, tariff: str = "1_day", user_id: int = 42):  # type: ignore[no-untyped-def]
+    user = User(telegram_id=user_id, username="beka", status=UserStatus.NEW)
+    request = await service.submit_proof(
+        user, tariff, b"%PDF-1.7", _NOW, filename="kaspi.pdf", content_type="application/pdf"
+    )
+    return user, request
+
+
+async def test_clean_kaspi_pdf_is_approved_without_admins() -> None:
+    service, payments, _users, notifier, subscription = _service(pdf_text=_kaspi_pdf())
+
+    _user, request = await _send_pdf(service)
+
+    assert request is not None
+    assert request.status is PaymentStatus.APPROVED
+    assert request.auto_approved
+    assert request.reviewed_at == _NOW
+    assert request.receipt_no == "19205646952"
+    assert request.receipt_amount == 290
+    assert subscription.activated == [(42, "1_day", _NOW)]
+    assert payments.granted == [(request.id, _NOW)]
+    # карточки с кнопками нет — только справка «расталды»
+    assert notifier.admin == []
+    assert len(notifier.info) == 1 and "автоматты расталды" in notifier.info[0]
+
+
+async def test_underpaid_pdf_waits_for_admin_without_access() -> None:
+    service, payments, users, notifier, subscription = _service(pdf_text=_kaspi_pdf("250"))
+
+    _user, request = await _send_pdf(service)
+
+    assert request is not None
+    assert request.status is PaymentStatus.PENDING
+    assert subscription.activated == []
+    assert payments.granted == []
+    assert users.upserted[-1].status is UserStatus.PENDING_REVIEW
+    assert notifier.admin[0][5] is False
+    assert notifier.notes[0] == ("сома тарифтен аз",)
+
+
+async def test_receipt_to_another_seller_waits_for_admin() -> None:
+    service, _payments, _users, notifier, subscription = _service(
+        pdf_text=_kaspi_pdf(seller="940722401095")
+    )
+
+    await _send_pdf(service)
+
+    assert subscription.activated == []
+    assert "төлем бізге емес (БСН басқа)" in notifier.notes[0]
+
+
+async def test_same_receipt_twice_is_caught_and_not_stored_again() -> None:
+    service, _payments, _users, notifier, subscription = _service(
+        pdf_text=_kaspi_pdf(), receipts={"19205646952"}
+    )
+
+    _user, request = await _send_pdf(service)
+
+    assert request is not None
+    assert request.receipt_no is None  # номер занят первой заявкой (UNIQUE)
+    assert subscription.activated == []
+    assert notifier.notes[0] == ("бұл чек бұрын жіберілген",)
+
+
+async def test_photo_still_opens_access_and_goes_to_admins() -> None:
+    service, _payments, _users, notifier, subscription = _service(pdf_text=_kaspi_pdf())
+    user = User(telegram_id=42, status=UserStatus.NEW)
+
+    await service.submit_proof(
+        user, "1_day", b"jpeg", _NOW, filename="proof.jpg", content_type="image/jpeg"
+    )
+
+    assert len(subscription.activated) == 1
+    assert notifier.admin[0][5] is True
+    assert notifier.notes[0] == ("сурет — көзбен тексеріңіз",)
+
+
+async def test_clean_receipt_is_approved_even_after_three_rejections() -> None:
+    service, _payments, _users, _notifier, subscription = _service(
+        rejected=REJECT_LIMIT, pdf_text=_kaspi_pdf()
+    )
+
+    _user, request = await _send_pdf(service)
+
+    assert request is not None and request.auto_approved
+    assert len(subscription.activated) == 1
+
+
+async def test_promo_is_checked_against_its_own_price() -> None:
+    service, _payments, _users, _notifier, subscription = _service(pdf_text=_kaspi_pdf("990"))
+
+    _user, request = await _send_pdf(service, "1_month_promo")
+
+    assert request is not None and request.auto_approved
+    assert subscription.activated == [(42, "1_month_promo", _NOW)]
+
+
+async def test_promo_cannot_be_bought_twice() -> None:
+    service, *_ = _service(used={"1_month_promo"})
+
+    with pytest.raises(TariffUnavailableError):
+        await service.initiate(42, "1_month_promo", PaymentMethod.KASPI, _NOW)
+    with pytest.raises(TariffUnavailableError):
+        await _send_pdf(service, "1_month_promo")
+
+
+async def test_promo_is_not_sold_for_stars() -> None:
+    kaspi = _FakeKaspiProvider()
+    service, *_ = _service(providers={PaymentMethod.KASPI: kaspi, PaymentMethod.STARS: kaspi})
+
+    with pytest.raises(UnsupportedMethodError):
+        await service.initiate(42, "1_month_promo", PaymentMethod.STARS, _NOW)

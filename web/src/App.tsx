@@ -3,7 +3,7 @@
 // навигация — состоянием. Как добываются данные, ищутся фильмы и просится право писать —
 // в хуках `useAppData`, `useSearch`, `useWriteAccessPrompt`.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import BotStartSheet from "./components/BotStartSheet";
 import CatalogView from "./components/CatalogView";
@@ -15,6 +15,7 @@ import HomeSkeleton from "./components/HomeSkeleton";
 import MovieSheet from "./components/MovieSheet";
 import Paywall from "./components/Paywall";
 import PosterCard from "./components/PosterCard";
+import PromoBanner from "./components/PromoBanner";
 import ProfileSheet from "./components/ProfileSheet";
 import SearchBar from "./components/SearchBar";
 import Shelf from "./components/Shelf";
@@ -43,7 +44,8 @@ import { useWriteAccessPrompt } from "./hooks/useWriteAccessPrompt";
 import { ApiError, NetworkError, api, type Auth, type Movie, type UserStatus } from "./lib/api";
 import { saveLastPage } from "./lib/lastPage";
 import { clearPaymentReturn, savePaymentReturn } from "./lib/paymentReturn";
-import { getTelegramUser, haptic } from "./lib/telegram";
+import { promoTariff } from "./lib/format";
+import { getStartOffer, getTelegramUser, haptic } from "./lib/telegram";
 import Skeleton from "./ui/Skeleton";
 
 /**
@@ -208,6 +210,19 @@ export default function App() {
     // показ, если запрос не прошёл.
     if (track) void api.trackPaywall(movie?.id ?? null).catch(() => {});
   }, [hasAccess]);
+
+  // Акция, которая этому человеку сейчас продаётся (бэк отдаёт её в срок и один раз).
+  const promo = promoTariff(tariffs);
+  const showPromo = Boolean(promo) && !hasAccess && status !== "pending_review";
+
+  // Кнопка рассылки об акции ведёт в приложение с `?offer=1`: сразу открываем пэйволл,
+  // иначе человек пришёл за ценой и должен ещё искать, где её взять. Один раз за заход.
+  const offerHandled = useRef(false);
+  useEffect(() => {
+    if (phase !== "ready" || offerHandled.current) return;
+    offerHandled.current = true;
+    if (getStartOffer() && showPromo) openPaywall(null);
+  }, [phase, showPromo, openPaywall]);
 
   /** Отправка видео. `useWeeklyPick` — согласие потратить неделю (только из шторки). */
   const requestPlay = useCallback(
@@ -449,6 +464,7 @@ export default function App() {
                 onWatch={handleWatch}
               />
             )}
+            {showPromo && promo && <PromoBanner tariff={promo} onOpen={() => openPaywall(null)} />}
             {shelves.map((shelf) => (
               <Shelf key={shelf.key} shelf={shelf} onSelect={setSelected} />
             ))}

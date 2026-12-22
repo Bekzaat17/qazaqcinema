@@ -89,6 +89,15 @@ class UserActivityService:
             telegram_id, EventKind.PAYWALL, meta=str(movie_id) if movie_id else None
         )
 
+    async def register_checkout(self, telegram_id: int, tariff: str, method: str) -> None:
+        """Человек выбрал тариф и способ и нажал «оплатить» (meta = «тариф:способ»).
+
+        Между пэйволлом и чеком люди теряются в девяти случаях из десяти, а увидеть, на
+        каком шаге — до этого события было нечем: ни выбор тарифа, ни переход к оплате
+        не оставляли следа.
+        """
+        await self._events.add(telegram_id, EventKind.CHECKOUT, meta=f"{tariff}:{method}")
+
     async def register_handoff(
         self, telegram_id: int, outcome: HandoffOutcome, platform: str, launch: str | None = None
     ) -> None:

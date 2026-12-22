@@ -25,6 +25,9 @@ def _payment_to_domain(model: PaymentRequestModel) -> PaymentRequest:
         created_at=model.created_at,
         reviewed_at=model.reviewed_at,
         granted_at=model.granted_at,
+        receipt_no=model.receipt_no,
+        receipt_amount=model.receipt_amount,
+        auto_approved=model.auto_approved,
     )
 
 
@@ -49,6 +52,10 @@ class PgPaymentRepository:
             status=request.status.value,
             proof_file_id=request.proof_file_id,
             external_charge_id=request.external_charge_id,
+            reviewed_at=request.reviewed_at,
+            receipt_no=request.receipt_no,
+            receipt_amount=request.receipt_amount,
+            auto_approved=request.auto_approved,
         )
         self._session.add(model)
         await self._session.commit()
@@ -90,6 +97,17 @@ class PgPaymentRepository:
             )
         )
         return await self._session.scalar(stmt) or 0
+
+    async def receipt_used(self, receipt_no: str) -> bool:
+        stmt = select(PaymentRequestModel.id).where(PaymentRequestModel.receipt_no == receipt_no)
+        return await self._session.scalar(stmt.limit(1)) is not None
+
+    async def used_tariffs(self, user_id: int) -> set[str]:
+        stmt = select(PaymentRequestModel.tariff).where(
+            PaymentRequestModel.user_id == user_id,
+            PaymentRequestModel.status != PaymentStatus.REJECTED.value,
+        )
+        return set(await self._session.scalars(stmt.distinct()))
 
     async def list_pending_aged(
         self, older_than: datetime, newer_than: datetime

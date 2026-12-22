@@ -38,6 +38,12 @@ export function getStartMovieId(): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** Открыто кнопкой рассылки об акции (`?offer=1` или `startapp=offer`) — показать пэйволл. */
+export function getStartOffer(): boolean {
+  if (new URLSearchParams(window.location.search).get("offer")) return true;
+  return window.Telegram?.WebApp?.initDataUnsafe?.start_param === "offer";
+}
+
 /** Стартовая инициализация: готовность, разворот на весь экран, брендовые цвета шапки/фона. */
 export function initWebApp(): void {
   const wa = getWebApp();

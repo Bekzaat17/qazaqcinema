@@ -120,6 +120,9 @@ class PaymentsConfig(BaseSettings):
     kaspi_number: str = ""   # перевод по номеру
     kaspi_name: str = ""     # имя получателя (рядом с номером)
     kaspi_link: str = ""     # оплата по ссылке Kaspi Pay (pay.kaspi.kz/pay/...)
+    # ИИН/БИН продавца из фискального чека: задан → PDF-чеки проверяются и одобряются
+    # автоматически; пусто → все чеки идут админам.
+    kaspi_seller_bin: str = ""
 
 
 class ApiConfig(BaseSettings):

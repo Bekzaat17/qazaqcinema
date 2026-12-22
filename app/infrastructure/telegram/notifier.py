@@ -245,6 +245,7 @@ class AiogramNotifier:
         tariff_title: str,
         proof: ProofRef,
         access_open: bool,
+        notes: tuple[str, ...] = (),
     ) -> None:
         # «Чек №N» — первой строкой и крупно (номер = request_id, тот же в кнопках ниже):
         # админ сверяет чек с его кнопками по номеру, не путается в стопке заявок.
@@ -261,7 +262,8 @@ class AiogramNotifier:
             f"🧾 Чек №{request_id}\n"
             f"Пайдаланушы: {mention_html(user_id, username)} (id {user_id})\n"
             f"Тариф: {escape(tariff_title)}\n"
-            f"{state}"
+            + "".join(f"⚠️ {escape(note)}\n" for note in notes)
+            + state
         )
         keyboard = moderation_keyboard(request_id, access_open=access_open)
         keyboard.inline_keyboard.extend(contact_keyboard(user_id).inline_keyboard)

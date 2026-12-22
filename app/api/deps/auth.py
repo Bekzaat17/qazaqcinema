@@ -45,3 +45,20 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail="session_expired")
     return user
 
+
+
+async def get_optional_user(
+    request: Request,
+    authorization: str | None = Header(None, description="session-токен или initData"),
+) -> User | None:
+    """Пользователь, если он представился; иначе None вместо 401.
+
+    Для ручек, которые работают и без входа, но отвечают точнее со входом: витрина
+    тарифов прячет уже купленную акцию. Ошибка входа здесь не повод сломать экран.
+    """
+    if not authorization:
+        return None
+    try:
+        return await get_current_user(request, authorization)
+    except HTTPException:
+        return None

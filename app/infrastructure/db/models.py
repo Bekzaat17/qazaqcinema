@@ -314,6 +314,12 @@ class PaymentRequestModel(Base):
     # Когда по заявке открыли доступ, не дожидаясь модератора. NULL = не открывали: у
     # человека с тремя отказами чек идёт старым путём и ждёт решения руками.
     granted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Номер фискального чека Kaspi: UNIQUE — один чек оплачивает одну заявку.
+    receipt_no: Mapped[str | None] = mapped_column(String(32), nullable=True, unique=True)
+    receipt_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    auto_approved: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), default=False, nullable=False
+    )
 
     __table_args__ = (
         # Под ежечасное напоминание админам о висящих заявках.
