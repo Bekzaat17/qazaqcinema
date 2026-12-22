@@ -137,14 +137,6 @@ def test_keywords_deduped_and_capped() -> None:
     assert len(kw) <= _KEYWORDS_MAX
 
 
-def test_visible_tags_curated_and_bounded() -> None:
-    tags = _seo().movie_seo(_movie(title_ru="Шрек")).tags
-    assert tags  # непусто
-    assert len(tags) <= 12
-    assert "Шрек қазақша" in tags
-    assert tags == list(dict.fromkeys(tags))  # без дублей
-
-
 def test_jsonld_has_keywords_property() -> None:
     meta = _seo().movie_seo(_movie())
     data = json.loads(_unescape(meta.jsonld))
@@ -316,17 +308,8 @@ def test_keywords_include_layout_friendly_spelling() -> None:
     assert "мультик каз" in kw
 
 
-def test_visible_tags_show_human_spelling_of_the_title() -> None:
-    """Видимый блок — единственное место, где живое написание реально читается Google'ом."""
-    tags = _seo().movie_seo(_movie()).tags
-
-    assert "Шрек казакша" in tags
-    assert "Шрек қазақша" in tags
-    assert len(tags) <= 14
-
-
 def test_headings_stay_correctly_spelled() -> None:
-    """H1/title/description остаются грамотными: ошибки живут только в тегах и keywords."""
+    """H1/title/description остаются грамотными: живое написание — только в meta keywords."""
     meta = _seo().movie_seo(_movie())
 
     assert "казакша" not in meta.heading.lower()

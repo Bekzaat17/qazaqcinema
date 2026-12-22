@@ -25,6 +25,7 @@ from app.application.services.music_catalog_service import CollectionView, Music
 from app.application.services.playlist_service import PlaylistService
 from app.config.music import ALL_MIXES
 from app.config.settings import AppConfig
+from app.domain.music import seo as music_seo
 from app.domain.music.playlist import Playlist
 from app.domain.music.seo import (
     ARTISTS_PAGE_SIZE,
@@ -250,6 +251,8 @@ def _list_meta(
     }
     if robots:
         meta["robots"] = robots
+    elif not music_seo.IN_SEARCH:
+        meta["robots"] = music_seo.ROBOTS_HIDDEN
     return meta
 
 
@@ -703,6 +706,8 @@ async def track_page(
         "telegram_url": telegram_url,
         "jsonld": _script(jsonld),
     }
+    if not music_seo.IN_SEARCH:
+        meta["robots"] = music_seo.ROBOTS_HIDDEN
     song_key = track_key(track.performer, track.title)
     related = [
         (mix.title, mix_path(mix.key)) for mix in ALL_MIXES if song_key in mix.keys

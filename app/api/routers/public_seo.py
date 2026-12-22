@@ -55,6 +55,7 @@ from app.config.music import ALL_MIXES
 from app.config.settings import AppConfig
 from app.domain.catalog.categories import Category, get_category
 from app.domain.entities.movie import Movie
+from app.domain.music import seo as music_seo
 from app.domain.music.seo import (
     ARTISTS_PAGE_SIZE,
     ARTISTS_PATH,
@@ -550,7 +551,8 @@ async def sitemap(
             )
         )
 
-    urls += await _music_entries(site, music, playlists)
+    if music_seo.IN_SEARCH:  # музыка сейчас скрыта от поиска — см. `music_seo.IN_SEARCH`
+        urls += await _music_entries(site, music, playlists)
 
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'

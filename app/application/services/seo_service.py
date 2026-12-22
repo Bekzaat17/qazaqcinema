@@ -96,7 +96,6 @@ class MovieSeo:
     heading: str  # H1: узнаваемое название + «қазақша»
     names: list[str]  # варианты названия (kk/ru/original) для показа
     categories: list[Category] = field(default_factory=list)
-    tags: list[str] = field(default_factory=list)  # видимый блок «похожих запросов» (курированный)
     jsonld: str = "{}"  # JSON-LD schema.org/Movie (готовая строка)
     crumbs: list[Crumb] = field(default_factory=list)  # видимая навигация
     crumbs_jsonld: str = "{}"  # BreadcrumbList отдельным <script> (Google читает оба блока)
@@ -115,7 +114,6 @@ class HubSeo:
     heading: str  # H1 (казахский)
     heading_ru: str  # та же тема по-русски — видимый подзаголовок
     intro: str  # лид-абзац (kk + ru)
-    tags: list[str] = field(default_factory=list)
     faq: list[FaqItem] = field(default_factory=list)  # видимый блок «вопрос — ответ»
     faq_jsonld: str = "{}"  # FAQPage тем же содержимым (см. `landing.faq_for`)
     jsonld: str = "{}"
@@ -173,7 +171,6 @@ class SeoBuilder:
 
         kw_list = self._keyword_list(names, cats)
         keywords = ", ".join(kw_list)
-        tags = self._visible_tags(display, cats)
         jsonld = self._jsonld(
             movie, display, names, cats, canonical, og_image, telegram_url, keywords
         )
@@ -197,7 +194,6 @@ class SeoBuilder:
             heading=heading,
             names=names,
             categories=cats,
-            tags=tags,
             jsonld=jsonld,
             crumbs=crumbs,
             crumbs_jsonld=self._crumbs_jsonld(crumbs),
@@ -238,11 +234,9 @@ class SeoBuilder:
         category = get_category(hub.category) if hub.category is not None else None
         if category is not None:
             kw = self._category_keywords(category, heading, heading_ru)
-            tags = _unique([heading, heading_ru, *CATEGORY_TAGS.get(category.slug, ())])[:10]
             crumb_name = category.title_kk
         else:
             kw = _unique([heading, heading_ru, *hub.tags, *BROAD_TAGS, BRAND])[:_KEYWORDS_MAX]
-            tags = _unique([heading_ru, *hub.tags])[:10]
             crumb_name = heading
 
         examples = _unique([movie.title_kk for movie in movies])[:4]
@@ -259,7 +253,6 @@ class SeoBuilder:
             heading=heading,
             heading_ru=heading_ru,
             intro=intro,
-            tags=tags,
             faq=faq,
             faq_jsonld=self._faq_jsonld(faq),
             jsonld="{}",  # проставляет роутер: список фильмов знает он, а не сборщик мета
@@ -378,27 +371,6 @@ class SeoBuilder:
         base += list(BROAD_TAGS)
         base.append(BRAND)
         return _unique(base)[:_KEYWORDS_MAX]
-
-    def _visible_tags(self, display: str, cats: list[Category]) -> list[str]:
-        """Курированный видимый блок «Осыны да іздейді» (~12) — без переспама на странице.
-
-        Первым идёт «<название> казакша» — не «қазақша»: именно так фразу набирают с
-        обычной раскладки, и это ЕДИНСТВЕННЫЙ текст на странице с таким написанием
-        (заголовок и описание — грамотные, портить их незачем).
-        """
-        tags: list[str] = [
-            f"{display} қазақша",
-            f"{display} казакша",
-            f"{display} на казахском",
-            f"{display} смотреть онлайн",
-            f"{display} каз тилинде",
-        ]
-        for c in cats[:3]:
-            tags.append(f"{c.title_ru.lower()} қазақша")
-        for c in cats:
-            tags += list(CATEGORY_TAGS.get(c.slug, ())[:1])
-        tags += ["қазақша мультфильмдер", "казакша мультик", "казахская озвучка"]
-        return _unique(tags)[:14]
 
     def _jsonld(
         self,

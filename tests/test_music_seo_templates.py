@@ -201,6 +201,9 @@ async def test_music_index_has_public_discovery_links_and_answers() -> None:
     )
     html = bytes(response.body).decode()
     assert 'rel="canonical" href="https://example.org/music"' in html
-    assert "noindex" not in html
+    # Индексацию музыки решает один переключатель, и страница обязана ему следовать.
+    from app.domain.music import seo as music_seo
+
+    assert ("noindex" in html) is not music_seo.IN_SEARCH
     assert "QazaqMusic қалай жұмыс істейді?" in html
     assert 'href="/music/artists"' in html and 'href="/music/mixes"' in html

@@ -14,6 +14,14 @@ from functools import lru_cache
 from app.domain.music.search import fold
 from app.domain.seo.slug import slugify
 
+# Показывать ли страницы музыки поиску. Выключено: каталог собран из присланных
+# слушателями файлов, и тысяча с лишним страниц почти без своего текста — три четверти
+# карты сайта при нуле показов — тянут вниз оценку всего домена, а с ним и фильмы.
+# Выключено → `noindex, follow` на всех страницах музыки и ни одной из них в sitemap.
+# Сами страницы и ссылки «слушать в Telegram» продолжают работать.
+IN_SEARCH = False
+ROBOTS_HIDDEN = "noindex, follow"
+
 MUSIC_PATH = "/music"
 TRACK_PREFIX = "/music/"
 ARTIST_PREFIX = "/music/artist/"
