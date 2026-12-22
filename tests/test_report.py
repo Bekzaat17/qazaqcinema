@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
-from app.domain.analytics.report import DailyReport, day_window, render_report
+from app.domain.analytics.report import DailyReport, PromotionStats, day_window, render_report
 from app.domain.analytics.search import SearchDemand, SearchSummary
 
 
@@ -213,3 +213,10 @@ def test_funnel_line_is_skipped_without_gates() -> None:
 def test_legacy_gift_line_is_marked_as_old() -> None:
     """Новым подарок не выдаётся: строка должна стремиться к нулю, и это видно в подписи."""
     assert "🎁 Сыйлық фильм (ескі):" in render_report(_report())
+
+
+def test_promotions_are_visible_even_without_search_data() -> None:
+    body = render_report(_report(), promotions=PromotionStats(4, 7, 0))
+    assert "Досының шақыруымен қосылды: 4 адам" in body
+    assert "Шақыру үшін бонус алды: 7 адам" in body
+    assert "Акциямен жазылым сатып алды (990 ₸): 0 адам" in body

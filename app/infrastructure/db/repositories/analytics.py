@@ -7,21 +7,26 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from datetime import date, datetime
 
 from sqlalchemy import ColumnElement, distinct, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.domain.analytics.events import ChannelMemberChange, EventKind
 from app.domain.analytics.milestone import Milestone
-from app.domain.analytics.report import DailyReport
+from app.domain.analytics.report import DailyReport, PromotionStats
 from app.domain.analytics.search import SearchDemand
+from app.domain.entities.enums import PaymentStatus
+from app.domain.subscription.referral import PREFIX
 from app.infrastructure.db.models import (
     ChannelMemberEventModel,
     DailyReportModel,
     MilestoneModel,
+    PaymentRequestModel,
     SearchQueryModel,
     UserEventModel,
     UserModel,
@@ -241,10 +246,48 @@ class PgSearchQueryRepository:
 
 
 class PgDailyReportRepository:
-    """История снимков (`daily_reports`). Одна операция — upsert по `day`."""
+    """История снимков и оперативные показатели акций."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def promotions(
+        self, since: datetime, until: datetime, exclude: Collection[int]
+    ) -> PromotionStats:
+        event = UserEventModel
+        payment = PaymentRequestModel
+        # Повторный /start по ссылке не делает человека новым приглашённым.
+        earlier = aliased(UserEventModel)
+        prior_invite = select(1).where(
+            earlier.user_id == event.user_id,
+            earlier.kind == EventKind.START.value,
+            earlier.meta == PREFIX,
+            earlier.created_at < since,
+        ).exists()
+        referred = (
+            select(func.count(distinct(event.user_id)))
+            .join(UserModel, UserModel.telegram_id == event.user_id)
+            .where(
+                *_event_window(EventKind.START, since, until),
+                event.meta == PREFIX, UserModel.referred_by.is_not(None),
+                event.user_id.not_in(exclude), ~prior_invite,
+            )
+        )
+        bonuses = select(func.count(distinct(event.user_id))).where(
+            *_event_window(EventKind.BONUS, since, until),
+            event.meta == "referral", event.user_id.not_in(exclude),
+        )
+        # Доступ могут выдать авансом до проверки чека. Считаем по дате одобрения.
+        buyers = select(func.count(distinct(payment.user_id))).where(
+            payment.tariff == "1_month_promo",
+            payment.status == PaymentStatus.APPROVED.value,
+            payment.reviewed_at >= since, payment.reviewed_at < until,
+            payment.user_id.not_in(exclude),
+        )
+        stmt = select(
+            referred.scalar_subquery(), bonuses.scalar_subquery(), buyers.scalar_subquery()
+        )
+        return PromotionStats(*(await self._session.execute(stmt)).one())
 
     async def save(self, report: DailyReport) -> None:
         values = {

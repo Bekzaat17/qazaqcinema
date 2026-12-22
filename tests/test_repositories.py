@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 
 from app.domain.analytics.events import ChannelMemberChange, EventKind
-from app.domain.analytics.report import DailyReport
+from app.domain.analytics.report import DailyReport, PromotionStats
 from app.domain.entities.enums import PaymentMethod, PaymentStatus, UserStatus
 from app.domain.entities.movie import Movie
 from app.domain.entities.subscription import PaymentRequest
@@ -11,6 +11,8 @@ from app.domain.entities.user import User
 from app.infrastructure.db.models import (
     DailyReportModel,
     PaymentRequestModel,
+    UserEventModel,
+    UserModel,
     VideoDeliveryModel,
 )
 from app.infrastructure.db.repositories import (
@@ -889,3 +891,29 @@ async def test_recent_misses_only_reachable_people(session: AsyncSession) -> Non
     await searches.add(3, "гринч", found=0)   # чата с ботом нет
 
     assert await searches.recent_misses(now - timedelta(minutes=5)) == [(1, "гринч")]
+
+
+async def test_promotions_count_people_and_only_approved_payments(session: AsyncSession) -> None:
+    end = datetime(2026, 12, 23, 17, tzinfo=UTC)
+    start = end - timedelta(days=1)
+    before = start - timedelta(seconds=1)
+    for uid in range(1, 7):
+        session.add(UserModel(telegram_id=uid, referred_by=1 if uid in (2, 3, 6) else None))
+    await session.flush()
+    for uid, at in [(2, start), (2, start), (3, before), (3, start), (4, start), (6, start)]:
+        session.add(UserEventModel(user_id=uid, kind="start", meta="ref", created_at=at))
+    for uid in (1, 1, 2, 6):
+        session.add(UserEventModel(user_id=uid, kind="bonus", meta="referral", created_at=start))
+    session.add(UserEventModel(user_id=4, kind="bonus", meta="other", created_at=start))
+    for uid, status, at in [
+        (1, "approved", start), (2, "pending", None), (3, "rejected", start),
+        (4, "approved", end), (5, "approved", start), (6, "approved", start),
+    ]:
+        session.add(PaymentRequestModel(
+            user_id=uid, status=status, method="kaspi", created_at=before, reviewed_at=at,
+            tariff="1_month" if uid == 5 else "1_month_promo",
+        ))
+    await session.flush()
+    repo = PgDailyReportRepository(session)
+    assert await repo.promotions(start, end, [6]) == PromotionStats(1, 2, 1)
+    assert await repo.promotions(start, end, []) == PromotionStats(2, 3, 2)

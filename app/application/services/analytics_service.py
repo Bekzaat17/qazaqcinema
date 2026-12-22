@@ -23,7 +23,7 @@ from app.application.ports.repositories import (
     UserRepository,
 )
 from app.domain.analytics.events import ChannelMemberChange, EventKind
-from app.domain.analytics.report import DailyReport, day_window
+from app.domain.analytics.report import DailyReport, PromotionStats, day_window
 from app.domain.analytics.search import SearchSummary
 from app.domain.analytics.weekly_report import (
     WeeklyReport,
@@ -96,6 +96,10 @@ class AnalyticsService:
         )
         await self._reports.save(report)
         return report
+
+    async def promotions(self, now: datetime) -> PromotionStats:
+        since, until = day_window(now)
+        return await self._reports.promotions(since, until, self._admins)
 
     async def previous_report(self, day: date) -> DailyReport | None:
         """Вчерашний снимок — нужен отчёту, чтобы показать прирост канала за сутки.

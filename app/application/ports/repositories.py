@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 
 from app.domain.analytics.events import ChannelMemberChange, EventKind
 from app.domain.analytics.milestone import Milestone
-from app.domain.analytics.report import DailyReport
+from app.domain.analytics.report import DailyReport, PromotionStats
 from app.domain.analytics.search import SearchDemand
 from app.domain.entities.delivery import VideoDelivery
 from app.domain.entities.enums import PaymentStatus
@@ -358,9 +358,12 @@ class SearchQueryRepository(Protocol):
 class DailyReportRepository(Protocol):
     """История ежедневных снимков (`daily_reports`) — фундамент ретро-аналитики.
 
-    Один метод: снимок собирает `AnalyticsService` целиком (числа согласованы между
-    собой, окно/дата посчитаны один раз), репозиторию остаётся только записать его.
+    Показатели акций рассчитываются отдельно для сообщения, без записи в снимок.
     """
+
+    async def promotions(
+        self, since: datetime, until: datetime, exclude: Collection[int]
+    ) -> PromotionStats: ...
 
     async def save(self, report: DailyReport) -> None:
         """Upsert по `day`: повторный прогон отчёта за тот же день перезаписывает

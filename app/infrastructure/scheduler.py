@@ -179,8 +179,9 @@ async def _daily_report_job(container: AsyncContainer) -> None:
         # Вчерашний снимок — только ради прироста канала за сутки. Дельту не храним: это
         # производная, как и проценты (см. `render_report`).
         previous = await analytics.previous_report(report.day)
+        promotions = await analytics.promotions(now)
         try:
-            await notifier.notify_admins(render_report(report, demand, previous))
+            await notifier.notify_admins(render_report(report, demand, previous, promotions))
         except AdminsUnreachableError:
             # Никто из админов не получил сводку (не нажал /start / заблокировал бота).
             # Это не повод ронять джоб — цифры не потеряны, они всегда в БД.

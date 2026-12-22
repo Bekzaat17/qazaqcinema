@@ -18,6 +18,13 @@ from app.domain.analytics.search import SearchSummary
 
 
 @dataclass(frozen=True, slots=True)
+class PromotionStats:
+    referred: int
+    bonus_recipients: int
+    promo_buyers: int
+
+
+@dataclass(frozen=True, slots=True)
 class DailyReport:
     """Срез за сутки. `*_total` — накопленные величины, остальное — за отчётный день.
 
@@ -157,7 +164,8 @@ def render_premium_line(premium: int | None, users_total: int) -> str:
 
 
 def render_report(report: DailyReport, demand: SearchSummary | None = None,
-                  previous: DailyReport | None = None) -> str:
+                  previous: DailyReport | None = None,
+                  promotions: PromotionStats | None = None) -> str:
     """Текст отчёта для личек админов (HTML-безопасен: цифры, наши подписи и
     экранированные поисковые запросы).
 
@@ -191,6 +199,13 @@ def render_report(report: DailyReport, demand: SearchSummary | None = None,
         "———\n"
         f"{render_channel_block(report, previous)}"
     )
+    if promotions is not None:
+        body += (
+            "\n———\n"
+            f"🤝 Досының шақыруымен қосылды: {promotions.referred} адам\n"
+            f"🎁 Шақыру үшін бонус алды: {promotions.bonus_recipients} адам\n"
+            f"🏷 Акциямен жазылым сатып алды (990 ₸): {promotions.promo_buyers} адам"
+        )
     # Спрос — отдельный блок и необязательный аргумент: он не из снимка, а из живого
     # запроса по журналу поисков, и отчёт обязан собираться и без него.
     if demand is None:
