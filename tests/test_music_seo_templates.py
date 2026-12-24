@@ -209,7 +209,7 @@ async def test_music_index_has_public_discovery_links_and_answers() -> None:
     assert 'href="/music/artists"' in html and 'href="/music/mixes"' in html
 
 
-async def test_music_metadata_artist_and_track_links() -> None:
+async def test_music_metadata_artist_and_track_links(monkeypatch) -> None:
     import json
     import re
     from types import SimpleNamespace
@@ -217,9 +217,11 @@ async def test_music_metadata_artist_and_track_links() -> None:
 
     from app.api.routers.music_seo import artist_page, track_page
     from app.config.settings import AppConfig
+    from app.domain.music import seo
     from app.domain.music.seo import track_path
     from fastapi import Request
 
+    monkeypatch.setattr(seo, "IN_SEARCH", True)
     config = AppConfig(public_origin="https://example.org")
     request = Request({"type": "http", "method": "GET", "path": "/music"})
     song = _track(17, 'Ауру "Live" <demo>', "Қайрат Нұртас")
@@ -250,14 +252,16 @@ async def test_music_metadata_artist_and_track_links() -> None:
     assert recording["duration"] == "PT3M34S"
 
 
-async def test_split_maps_use_public_urls_and_latest_artist_date() -> None:
+async def test_split_maps_use_public_urls_and_latest_artist_date(monkeypatch) -> None:
     from datetime import UTC, datetime
     from unittest.mock import AsyncMock
     from xml.etree import ElementTree
 
     from app.api.routers.public_seo import cinema_sitemap, music_sitemap, robots, sitemap
     from app.config.settings import AppConfig
+    from app.domain.music import seo
 
+    monkeypatch.setattr(seo, "IN_SEARCH", True)
     site = "https://example.org"
     config = AppConfig(public_origin=site)
     index = ElementTree.fromstring(bytes((await sitemap(config)).body))

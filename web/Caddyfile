@@ -37,6 +37,11 @@
 {$PUBLIC_ORIGIN:http://localhost} {
 	encode gzip
 
+	# Хвостовой слэш у SSR-страниц → 301 сразу на https-адрес. Без этого редирект делал
+	# FastAPI: временный (307) и на http://, потому что про TLS снаружи он не знает.
+	@slash path_regexp slash ^(/(?:m|catalog|music)(?:/[^/]+)*)/$
+	redir @slash {re.slash.1} permanent
+
 	# API → api-контейнер. handle (не handle_path) СОХРАНЯЕТ префикс: FastAPI слушает
 	# под /api/..., путь резать нельзя. Загрузка чека Kaspi (/api/payments/proof) до 10 МБ.
 	handle /api/* {
