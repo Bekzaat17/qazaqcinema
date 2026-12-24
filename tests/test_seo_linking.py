@@ -173,3 +173,17 @@ def test_movie_html_uses_one_poster_and_preserves_the_viewing_link() -> None:
     assert meta.note and meta.note.question in html
     assert "Джуди мен Ник &lt;бірге&gt;" in html
     assert "aggregateRating" not in html
+
+
+def test_movie_page_shows_long_description_by_paragraphs() -> None:
+    builder = SeoBuilder("https://example.org", "test_bot")
+    movie = _movie(500, ["disney"], "Сынақ")
+    movie.description = "Қысқа."
+    movie.long_description = "Бірінші <b>.\n\nВторой абзац."
+    html = _TEMPLATES.get_template("movie.html").render(
+        seo=builder.movie_seo(movie), movie=movie, site_url="https://example.org",
+        bot_username="test_bot", site_jsonld=builder.site_jsonld(),
+    )
+    assert "<p>Бірінші &lt;b&gt;.</p>" in html
+    assert "<p>Второй абзац.</p>" in html
+    assert "<p>Қысқа.</p>" not in html

@@ -252,6 +252,7 @@ class MovieModel(Base):
     title_ru: Mapped[str | None] = mapped_column(String(255), nullable=True)
     title_original: Mapped[str | None] = mapped_column(String(255), nullable=True)
     description: Mapped[str] = mapped_column(Text)
+    long_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Мультикатегории: массив slug'ов (film может быть fantasy+disney+…). GIN-индекс для
     # overlap-запросов (`categories && ARRAY[...]`) создаётся вручную в миграции.
     categories: Mapped[list[str]] = mapped_column(ARRAY(String(32)))

@@ -1,8 +1,8 @@
 """Бот-визард `/add` — пошаговое добавление фильма (только для админов).
 
 Поток (FSM): видео → категория → сериал? → постер → title_kk → title_ru →
-title_original → год → рейтинг → описание → рассылка? → подтверждение. По
-подтверждению видео уходит копией в канал-архив (`protect_content`); постер
+title_original → год → рейтинг → короткое описание → длинное для сайта → рассылка? →
+подтверждение. По подтверждению видео уходит копией в канал-архив (`protect_content`); постер
 скачивается, нормализуется и сохраняется `MovieIngestionService`.
 
 Картинка у фильма ровно ОДНА — постер. Ни «показывать на главной?»,
@@ -81,6 +81,12 @@ from app.domain.catalog.notifications import NotificationMode
 router = Router(name="add_movie")
 
 _SKIP = "/skip"
+# ⚠️ Сообщение длиннее 4096 символов Telegram режет на несколько, и в визард попал бы обрывок.
+# Запас до предела позволяет отличить такой текст, а окно — не принять за ответ его хвост,
+# который приходит следом отдельным сообщением.
+LONG_DESCRIPTION_MAX = 3500
+_SPLIT_TAIL_SECONDS = 2
+_PREVIEW_LEN = 200
 
 
 class AddMovie(StatesGroup):
@@ -94,6 +100,7 @@ class AddMovie(StatesGroup):
     year = State()
     rating = State()
     description = State()
+    long_description = State()
     notify = State()
     confirm = State()
 
@@ -114,12 +121,14 @@ _ORDER: tuple[State, ...] = (
     AddMovie.year,
     AddMovie.rating,
     AddMovie.description,
+    AddMovie.long_description,
     AddMovie.notify,
     AddMovie.confirm,
 )
 
 # Шаги, которые пропускаются, когда выбрана серия УЖЕ СУЩЕСТВУЮЩЕГО сезона (season_id
-# в FSM-данных): постер/категории/названия/описание сезон уже несёт сам.
+# в FSM-данных): постер/категории/названия/описание сезон уже несёт сам. Длинного описания
+# здесь нет намеренно: у каждой серии своя страница на сайте, и текст ей нужен свой.
 _SEASON_SKIP: frozenset[State] = frozenset(
     {
         AddMovie.poster,
@@ -132,20 +141,29 @@ _SEASON_SKIP: frozenset[State] = frozenset(
 )
 
 _PROMPTS: dict[str | None, str] = {
-    AddMovie.video.state: "🎬 1/11 — видеоны жібер (видео, не файл). /cancel — болдырмау.",
+    AddMovie.video.state: "🎬 1/12 — видеоны жібер (видео, не файл). /cancel — болдырмау.",
     AddMovie.category.state: (
-        "2/11 — категорияларды таңда (бірнешеуін болады), содан кейін «Дайын»:"
+        "2/12 — категорияларды таңда (бірнешеуін болады), содан кейін «Дайын»:"
     ),
-    AddMovie.series.state: "3/11 — бұл сериалдың бөлігі ме?",
-    AddMovie.poster.state: "4/11 — постерді сурет (фото) ретінде жібер.",
-    AddMovie.title_kk.state: "5/11 — қазақша атауы (название на казахском):",
-    AddMovie.title_ru.state: "6/11 — название на русском (или /skip):",
-    AddMovie.title_original.state: "7/11 — оригинальное название / English (или /skip):",
-    AddMovie.year.state: "8/11 — год выпуска (напр. 1994) или /skip:",
-    AddMovie.rating.state: "9/11 — рейтинг 0–10 (напр. 8.5) или /skip:",
-    AddMovie.description.state: "10/11 — описание (сипаттама):",
+    AddMovie.series.state: "3/12 — бұл сериалдың бөлігі ме?",
+    AddMovie.poster.state: "4/12 — постерді сурет (фото) ретінде жібер.",
+    AddMovie.title_kk.state: "5/12 — қазақша атауы (название на казахском):",
+    AddMovie.title_ru.state: "6/12 — название на русском (или /skip):",
+    AddMovie.title_original.state: "7/12 — оригинальное название / English (или /skip):",
+    AddMovie.year.state: "8/12 — год выпуска (напр. 1994) или /skip:",
+    AddMovie.rating.state: "9/12 — рейтинг 0–10 (напр. 8.5) или /skip:",
+    AddMovie.description.state: (
+        "10/12 — короткое описание (қысқа сипаттама).\n"
+        "Для Mini App, рассылки и поста в канале."
+    ),
+    AddMovie.long_description.state: (
+        "11/12 — длинное описание для сайта (или /skip).\n\n"
+        "Его увидят только на странице фильма на сайте и в Google. Лучше своими словами, "
+        "2–4 абзаца: о чём фильм, для какого возраста, чем интересен. Можно добавить "
+        f"абзац на русском. До {LONG_DESCRIPTION_MAX} символов, абзацы — с новой строки."
+    ),
     AddMovie.notify.state: (
-        "11/11 — как сообщить о новом видео?\n\n"
+        "12/12 — как сообщить о новом видео?\n\n"
         "🔔 Уведомлять — отправить личные уведомления и опубликовать пост в группе.\n"
         "📣 Только пост в группе — опубликовать пост без личной рассылки.\n"
         "🔕 Нигде не уведомлять — сохранить видео без рассылки и без поста.\n\n"
@@ -229,10 +247,21 @@ def _value(step: State, data: dict[str, Any]) -> str | None:
         return None if "notify" not in data else NOTIFY_LABELS[_notification_mode(data)]
     if step is AddMovie.category:
         return _category_titles(data) if data.get("categories") else None
+    if step is AddMovie.long_description and data.get("long_description"):
+        return _long_preview(data)
     key = _name(step)
     if key not in data:
         return None
     return str(data[key]) if data[key] is not None else "— (өткізілген)"
+
+
+def _long_preview(data: dict[str, Any]) -> str:
+    """Начало длинного описания: целиком оно не влезло бы в одно сообщение со сводкой."""
+    text = data.get("long_description")
+    if not text:
+        return "—"
+    head = " ".join(text[:_PREVIEW_LEN].split())
+    return f"{head}{'…' if len(text) > _PREVIEW_LEN else ''} ({len(text)} таңба)"
 
 
 def _has_value(step: State, data: dict[str, Any]) -> bool:
@@ -650,6 +679,26 @@ async def step_description(message: Message, state: FSMContext) -> None:
     await _advance(message, state)
 
 
+@router.message(AddMovie.long_description, F.text)
+async def step_long_description(message: Message, state: FSMContext) -> None:
+    value = (message.text or "").strip()
+    if not value:
+        return
+    sent_at = message.date.timestamp()
+    rejected_at = (await state.get_data()).get("long_rejected_at")
+    if rejected_at is not None and sent_at - rejected_at <= _SPLIT_TAIL_SECONDS:
+        return
+    if len(value) > LONG_DESCRIPTION_MAX:
+        await state.update_data(long_rejected_at=sent_at)
+        await message.answer(
+            f"Слишком длинно: {len(value)} символов, можно до {LONG_DESCRIPTION_MAX}. "
+            "Сократи и отправь одним сообщением."
+        )
+        return
+    await state.update_data(long_description=None if value == _SKIP else value)
+    await _advance(message, state)
+
+
 # --- подтверждение и правка -------------------------------------------------
 
 # EDIT_BACK зарегистрирован ПЕРЕД выбором поля: его callback_data тоже начинается с
@@ -735,6 +784,7 @@ async def confirm_add(
             title_original=data.get("title_original"),
             categories=None if season_id is not None else list(data["categories"]),
             description=None if season_id is not None else str(data["description"]),
+            long_description=data.get("long_description"),
             year=data.get("year"),
             rating=data.get("rating"),
             notify=bool(data.get("notify")),
@@ -808,6 +858,7 @@ def _summary(data: dict[str, Any]) -> str:
     if not _season_active(data):
         lines.append(f"📝 {data.get('description') or '—'}")
     lines += [
+        f"🌍 Сайтқа: {_long_preview(data)}",
         f"Уведомления: {NOTIFY_LABELS[_notification_mode(data)]}",
         "",
         "«✏️ Түзету» — жеке өрісті түзету.",

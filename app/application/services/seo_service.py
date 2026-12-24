@@ -57,6 +57,10 @@ def _clip(text: str, limit: int) -> str:
     return f"{cut}…"
 
 
+def _paragraphs(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
 def _unique(values: Sequence[str | None]) -> list[str]:
     """Непустые уникальные строки с сохранением порядка (для вариантов названия)."""
     seen: set[str] = set()
@@ -93,6 +97,7 @@ class MovieSeo:
     names: list[str]  # варианты названия (kk/ru/original) для показа
     note: MovieNote | None = None
     categories: list[Category] = field(default_factory=list)
+    about: list[str] = field(default_factory=list)  # абзацы текста о фильме (длинный → короткий)
     jsonld: str = "{}"  # JSON-LD schema.org/Movie (готовая строка)
     crumbs: list[Crumb] = field(default_factory=list)  # видимая навигация
     crumbs_jsonld: str = "{}"  # BreadcrumbList отдельным <script> (Google читает оба блока)
@@ -177,8 +182,10 @@ class SeoBuilder:
 
         kw_list = self._keyword_list(names, cats)
         keywords = ", ".join(kw_list)
+        # meta description остаётся от короткого: оно и написано как выжимка в пару строк.
+        about = _paragraphs(movie.long_description or movie.description)
         jsonld = self._jsonld(
-            movie, display, names, cats, canonical, og_image, telegram_url
+            movie, display, names, cats, canonical, og_image, telegram_url, about
         )
 
         # Крошки ведут через ГЛАВНУЮ категорию фильма (первую из списка): так у страницы
@@ -200,6 +207,7 @@ class SeoBuilder:
             heading=heading,
             names=names,
             note=note,
+            about=about,
             categories=cats,
             jsonld=jsonld,
             crumbs=crumbs,
@@ -360,6 +368,7 @@ class SeoBuilder:
         canonical: str,
         og_image: str,
         telegram_url: str,
+        about: list[str],
     ) -> str:
         """schema.org/Movie — то, что даёт Google расширенный сниппет (карточку фильма)."""
         data: dict[str, object] = {
@@ -374,8 +383,9 @@ class SeoBuilder:
         alt = [n for n in names if n != display]
         if alt:
             data["alternateName"] = alt
-        if movie.description:
-            data["description"] = movie.description
+        # Разметка обязана повторять ВИДИМЫЙ текст страницы.
+        if about:
+            data["description"] = " ".join(about)
         if movie.year:
             data["datePublished"] = str(movie.year)
         if cats:

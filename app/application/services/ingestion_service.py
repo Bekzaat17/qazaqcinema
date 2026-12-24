@@ -55,6 +55,7 @@ class MovieIngestionService:
         title_original: str | None = None,
         categories: list[str] | None = None,
         description: str | None = None,
+        long_description: str | None = None,
         year: int | None,
         rating: float | None,
         notify: bool,
@@ -74,6 +75,9 @@ class MovieIngestionService:
           сезона (не спрашиваются заново на визарде), номер серии — следующий по счёту в
           сезоне, а `title_kk`, если не передан явно, — «<название сезона> — N-бөлім».
           `poster_bytes` в этом режиме не используется (сезон уже хранит свой постер).
+
+        `long_description` — текст страницы на сайте. С сезона он НЕ берётся: у каждой серии
+        своя страница, и один текст на всех сделал бы их дублями в поиске.
 
         Картинка у фильма/сезона одна: широкий баннер не запрашивается — hero строит фон
         из этого же постера. Битую картинку `ImageProcessor` отклонит (ValueError).
@@ -117,6 +121,7 @@ class MovieIngestionService:
             title_original=title_original,
             categories=categories,
             description=description,
+            long_description=long_description,
             poster_url=poster_url,
             telegram_file_id=video_file_id,
             year=year,

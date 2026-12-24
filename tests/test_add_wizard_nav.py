@@ -9,6 +9,7 @@ FSM — настоящий (aiogram + MemoryStorage), отправка сооб�
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -18,6 +19,7 @@ from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import CallbackQuery, Message
 from app.bot.handlers.add_movie import (
+    LONG_DESCRIPTION_MAX,
     AddMovie,
     _advance,
     _has_value,
@@ -25,6 +27,7 @@ from app.bot.handlers.add_movie import (
     _previous,
     _screen,
     _summary,
+    step_long_description,
     step_notify,
 )
 from app.bot.keyboards.add_movie import (
@@ -90,6 +93,48 @@ def test_new_season_still_asks_its_own_fields() -> None:
 def test_standalone_movie_asks_every_field() -> None:
     """Обычный фильм («Жоқ, жеке фильм») ничего не пропускает."""
     assert _next(AddMovie.series, {}) is AddMovie.poster
+
+
+def test_every_episode_is_asked_for_its_own_site_text() -> None:
+    """У серии своя страница на сайте: общий текст сезона сделал бы страницы дублями."""
+    assert _next(AddMovie.rating, {"season_id": 7}) is AddMovie.long_description
+    assert _next(AddMovie.description, {}) is AddMovie.long_description
+
+
+# --- длинное описание для сайта ----------------------------------------------
+
+_NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+
+
+def _text(value: str, sent_at: datetime = _NOW) -> Message:
+    return cast(Message, SimpleNamespace(text=value, date=sent_at, answer=AsyncMock()))
+
+
+async def test_long_description_is_saved_or_skipped() -> None:
+    for value, saved in (("Бірінші.\n\nВторой.", "Бірінші.\n\nВторой."), ("/skip", None)):
+        state = _state()
+        await state.set_state(AddMovie.long_description)
+        await step_long_description(_text(value), state)
+        assert (await state.get_data())["long_description"] == saved
+        assert await state.get_state() == AddMovie.notify.state
+
+
+async def test_tail_of_a_split_message_is_not_taken_as_the_description() -> None:
+    state = _state()
+    await state.set_state(AddMovie.long_description)
+    await step_long_description(_text("а" * 4096), state)
+    await step_long_description(_text("хвост"), state)
+    assert "long_description" not in await state.get_data()
+    assert await state.get_state() == AddMovie.long_description.state
+
+    await step_long_description(_text("исправлено", _NOW + timedelta(minutes=1)), state)
+    assert (await state.get_data())["long_description"] == "исправлено"
+
+
+def test_longest_description_still_fits_one_telegram_message() -> None:
+    data = {"long_description": "а" * LONG_DESCRIPTION_MAX, "description": "қысқа"}
+    assert len(_summary(data)) < 4096
+    assert len(_screen(AddMovie.long_description, data)[0]) < 4096
 
 
 # --- экран шага -------------------------------------------------------------

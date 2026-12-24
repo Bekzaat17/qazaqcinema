@@ -406,3 +406,18 @@ def test_plot_without_editorial_note_is_not_repeated_or_replaced() -> None:
     assert meta.description.count("Жол") == 1
     assert "екі достың оқиғасы" in meta.description
     assert meta.note is None
+
+
+# ── длинное описание: только сайт ─────────────────────────────────────────────
+def test_site_text_prefers_long_description_and_keeps_short_snippet() -> None:
+    meta = _seo().movie_seo(_movie(
+        title_ru="Тест", description="Қысқа сюжет.",
+        long_description="Бірінші абзац.\n\nВторой абзац.",
+    ))
+    assert meta.about == ["Бірінші абзац.", "Второй абзац."]
+    assert "Қысқа сюжет." in meta.description and "Второй" not in meta.description
+    assert json.loads(_unescape(meta.jsonld))["description"] == "Бірінші абзац. Второй абзац."
+
+
+def test_site_falls_back_to_short_description() -> None:
+    assert _seo().movie_seo(_movie(description="Қысқа сюжет.")).about == ["Қысқа сюжет."]

@@ -9,12 +9,15 @@ from datetime import datetime
 @dataclass(slots=True)
 class Movie:
     title_kk: str          # казахское название — основное (продукт казахоязычный)
-    description: str
+    description: str       # короткое: Mini App, рассылка, пост в канал
     categories: list[str]  # slug'и категорий (мультивыбор); см. domain/catalog/categories.py
     poster_url: str        # публичный путь к постеру-статике, напр. /posters/<uuid>.jpg
     telegram_file_id: str  # ВНУТРЕННЕЕ: уходит только боту, НИКОГДА на фронтенд
     title_ru: str | None = None        # русское название (для показа и поиска)
     title_original: str | None = None  # оригинал/EN (для поиска: «Frozen», «Naruto»)
+    # Длинное — только для страницы сайта (SEO). В Mini App и Telegram не уходит: там оно
+    # заняло бы весь экран. None → сайт показывает короткое.
+    long_description: str | None = None
     year: int | None = None
     rating: float | None = None
     # Наследие широкого баннера. Визард его больше НЕ запрашивает и hero

@@ -133,6 +133,7 @@ async def test_ingest_saves_poster_persists_and_notifies() -> None:
         title_original="The Lion King",
         categories=["disney"],
         description="сипаттама",
+        long_description="сайтқа ұзақ мәтін",
         year=1994,
         rating=8.5,
         notify=True,
@@ -151,6 +152,7 @@ async def test_ingest_saves_poster_persists_and_notifies() -> None:
     assert any("Арыстан Патша" in message for message in notifier.messages)
     assert cache.invalidated == 1                       # кэш главной сброшен → новинка видна
     assert broadcast.notified == [movie]                # админ выбрал «хабарла» → рассылка
+    assert movie.long_description == "сайтқа ұзақ мәтін"
     assert channel.posted == [movie]                    # и афиша ушла в публичный канал
 
 

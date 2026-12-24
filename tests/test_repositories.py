@@ -48,6 +48,7 @@ async def test_movie_add_and_get(session: AsyncSession) -> None:
             title_kk="Арыстан Патша",
             title_ru="Король Лев",
             description="d",
+            long_description="Ұзақ мәтін.\n\nДлинный текст.",
             categories=["disney"],
             poster_url="/posters/u.jpg",
             telegram_file_id="fid",
@@ -62,6 +63,7 @@ async def test_movie_add_and_get(session: AsyncSession) -> None:
     assert got is not None
     assert got.title_kk == "Арыстан Патша"
     assert got.title_ru == "Король Лев"
+    assert got.long_description == "Ұзақ мәтін.\n\nДлинный текст."
     assert got.telegram_file_id == "fid"
 
 

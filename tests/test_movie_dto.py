@@ -33,6 +33,11 @@ def test_movieout_schema_has_no_telegram_file_id_field() -> None:
     assert "telegram_file_id" not in MovieOut.model_fields
 
 
+def test_long_description_stays_on_the_site() -> None:
+    """В Mini App длинный текст занял бы весь экран."""
+    assert "long_description" not in MovieOut.model_fields
+
+
 def test_from_domain_drops_telegram_file_id() -> None:
     dumped = MovieOut.from_domain(_movie()).model_dump()
     assert "telegram_file_id" not in dumped

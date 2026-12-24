@@ -73,10 +73,12 @@
             {% endfor %}
           </div>
           {% endif %}
-          {% if movie.description %}
+          {% if seo.about %}
           <div class="desc">
-            <h2 class="blockh">Сюжеті</h2>
-            <p>{{ movie.description }}</p>
+            <h2 class="blockh">{{ "Фильм туралы" if movie.long_description else "Сюжеті" }}</h2>
+            {% for text in seo.about %}
+            <p>{{ text }}</p>
+            {% endfor %}
           </div>
           {% endif %}
           {% if seo.note %}
