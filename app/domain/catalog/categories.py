@@ -24,7 +24,7 @@ CATEGORIES: dict[str, Category] = {
     "serial": Category("serial", "Сериалы", "Сериалдар"),
     "short": Category("short", "Короткометражки", "Қысқа метр"),
     # Происхождение
-    "otandyq": Category("otandyq", "Отечественные", "Отандық"),
+    "otandyq": Category("otandyq", "Казахское кино", "Отандық"),
     # Аудитория
     "kids": Category("kids", "Детские", "Балаларға"),
     "girls": Category("girls", "Для девочек", "Қыздарға"),
