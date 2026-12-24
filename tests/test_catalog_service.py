@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from app.application.services.catalog_service import (
@@ -55,6 +56,7 @@ class _FakeMovies:
         page: tuple[list[Movie], int] = ([], 0),
         counts: dict[str, int] | None = None,
         related: list[Movie] | None = None,
+        parts: list[Movie] | None = None,
         years: dict[int, int] | None = None,
     ) -> None:
         self._pool = pool or ([hero] if hero is not None else [])
@@ -63,6 +65,7 @@ class _FakeMovies:
         self._page = page
         self._counts = counts or {}
         self._related = related or []
+        self._parts = parts or []
         self._years = years or {}
         self.list_page_args: dict[str, object] = {}
         self.related_args: dict[str, object] = {}
@@ -126,6 +129,9 @@ class _FakeMovies:
             "limit": limit,
         }
         return self._related[:limit]
+
+    async def list_by_title_prefix(self, prefixes: Sequence[str]) -> list[Movie]:
+        return self._parts
 
 
 class _NoPin:
@@ -379,6 +385,16 @@ async def test_related_passes_own_categories_to_the_repository() -> None:
 
     assert [m.id for m in found] == [2, 3]
     assert repo.related_args == {"categories": ["disney"], "exclude_id": 1, "limit": 6}
+
+
+async def test_related_puts_other_parts_first_without_repeats() -> None:
+    first, second, other = _movie(1), _movie(2), _movie(3)
+    first.title_ru, second.title_ru = "Зверополис", "Зверополис 2"
+    repo = _FakeMovies(parts=[first, second], related=[other, first])
+
+    found = await _service(repo).related(second, 6)
+
+    assert [m.id for m in found] == [1, 3]
 
 
 async def test_related_is_empty_for_movie_without_categories() -> None:

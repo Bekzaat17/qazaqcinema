@@ -773,6 +773,16 @@ async def test_list_related_respects_the_limit(session: AsyncSession) -> None:
     assert len(found) == 1
 
 
+async def test_title_prefix_ignores_case_and_falls_back_to_kazakh_title(
+    session: AsyncSession,
+) -> None:
+    repo = await _seed_related(session)
+
+    assert [m.title_kk for m in await repo.list_by_title_prefix(["одна"])] == ["Одна общая"]
+    assert await repo.list_by_title_prefix(["%"]) == []
+    assert await repo.list_by_title_prefix([]) == []
+
+
 async def test_list_page_sorted_by_newest_puts_the_last_added_first(
     session: AsyncSession,
 ) -> None:

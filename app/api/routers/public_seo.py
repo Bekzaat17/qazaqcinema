@@ -317,7 +317,7 @@ async def movie_page(
     related = [
         _CatalogItem(m, seo.movie_seo(m))
         for m in await catalog.related(movie, _RELATED_LIMIT)
-        if m.id is not None and (not companion or m.id != companion.movie.id)
+        if m.id is not None
     ]
 
     nav = await _nav(catalog, seo, active=None, shelves=True)

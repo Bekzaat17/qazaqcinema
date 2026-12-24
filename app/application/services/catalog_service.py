@@ -14,6 +14,7 @@ from app.application.ports.repositories import MovieRepository, SortDir, SortFie
 from app.application.services.daily_service import DailyMovieService
 from app.domain.catalog.categories import CATEGORIES
 from app.domain.catalog.daily import free_until
+from app.domain.catalog.franchise import other_parts, title_prefixes
 from app.domain.catalog.search import cyrillic_variant, search_term, section_for
 from app.domain.entities.movie import Movie
 from app.domain.seo.hubs import Hub, HubOrder
@@ -210,16 +211,22 @@ class CatalogService:
         return await self._movies.year_counts()
 
     async def related(self, movie: Movie, limit: int) -> list[Movie]:
-        """Похожие по категориям — блок перелинковки в подвале страницы фильма.
+        """Похожие — блок перелинковки в подвале страницы фильма.
 
-        Похожесть у нас определяется ТОЛЬКО общими категориями, поэтому фильм без них
-        похожих не имеет по определению — и запрос за ними не нужен.
+        Сначала другие части той же истории: ближе к фильму ничего нет, а по категориям они
+        теряются среди десятков таких же. Остаток мест — по числу общих категорий.
         """
-        if movie.id is None or not movie.categories:
+        if movie.id is None:
             return []
-        return await self._movies.list_related(
+        candidates = await self._movies.list_by_title_prefix(title_prefixes(movie))
+        parts = other_parts(movie, candidates, limit)
+        if len(parts) == limit or not movie.categories:
+            return parts
+        similar = await self._movies.list_related(
             categories=movie.categories, exclude_id=movie.id, limit=limit
         )
+        taken = {part.id for part in parts}
+        return [*parts, *(m for m in similar if m.id not in taken)][:limit]
 
     async def get_hero(self, now: datetime) -> Movie | None:
         """Hero главной = фильм дня.

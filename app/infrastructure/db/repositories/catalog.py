@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, cast
 
@@ -321,6 +322,16 @@ class PgMovieRepository:
             .where(MovieModel.categories.overlap(categories), MovieModel.id != exclude_id)
             .order_by(shared.desc(), MovieModel.id.desc())
             .limit(limit)
+        )
+        result = await self._session.scalars(stmt)
+        return [_movie_to_domain(model) for model in result]
+
+    async def list_by_title_prefix(self, prefixes: Sequence[str]) -> list[Movie]:
+        if not prefixes:
+            return []
+        title = func.coalesce(MovieModel.title_ru, MovieModel.title_kk)
+        stmt = select(MovieModel).where(
+            or_(*(title.istartswith(prefix, autoescape=True) for prefix in prefixes))
         )
         result = await self._session.scalars(stmt)
         return [_movie_to_domain(model) for model in result]

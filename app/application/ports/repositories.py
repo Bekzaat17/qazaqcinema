@@ -6,7 +6,7 @@ PaymentRepository. Реализации — в app/infrastructure/db/repositorie
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import date, datetime
 from typing import Literal, Protocol
 
@@ -80,6 +80,13 @@ class MovieRepository(Protocol):
         Отдельный запрос, а не фильтрация выгруженного каталога: блок «похожих» рисуется
         на КАЖДОЙ странице фильма, и краулер обходит их все — выгрузка витрины ради шести
         ссылок росла бы линейно с базой на каждый хит.
+        """
+        ...
+
+    async def list_by_title_prefix(self, prefixes: Sequence[str]) -> list[Movie]:
+        """Фильмы, чьё название (русское, иначе казахское) начинается с одного из `prefixes`.
+
+        Кандидаты в части одной истории; окончательно их отбирает `domain/catalog/franchise`.
         """
         ...
 
