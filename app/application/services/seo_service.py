@@ -18,11 +18,9 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
 
 from app.domain.analytics.source import SEO, movie_start_url
 from app.domain.catalog.categories import Category, get_category
-from app.domain.catalog.daily import TZ
 from app.domain.entities.movie import Movie
 from app.domain.seo.hubs import Hub
 from app.domain.seo.keywords import (
@@ -31,6 +29,7 @@ from app.domain.seo.keywords import (
     CATEGORY_TAGS,
 )
 from app.domain.seo.landing import FaqItem, faq_for
+from app.domain.seo.movie_notes import NOTES, MovieNote
 from app.domain.seo.slug import movie_slug
 
 # Предел meta description (Google показывает ~155–160 символов — длиннее просто обрежется).
@@ -92,6 +91,7 @@ class MovieSeo:
     telegram_url: str  # в чат бота на фильм: t.me/<bot>?start=seo-m_<id>
     heading: str  # H1: узнаваемое название + «қазақша»
     names: list[str]  # варианты названия (kk/ru/original) для показа
+    note: MovieNote | None = None
     categories: list[Category] = field(default_factory=list)
     jsonld: str = "{}"  # JSON-LD schema.org/Movie (готовая строка)
     crumbs: list[Crumb] = field(default_factory=list)  # видимая навигация
@@ -140,31 +140,40 @@ class SeoBuilder:
         # Узнаваемое название ведём русским/оригиналом (по нему выше поисковый спрос),
         # казахское — обязательным вариантом рядом («Shrek қазақша»).
         display = movie.title_ru or movie.title_original or movie.title_kk
-        names = _unique([movie.title_ru, movie.title_kk, movie.title_original])
+        slug = movie_slug(movie.id, display)
+        note = NOTES.get((display, movie.year)) if movie.year else None
+        names = _unique([display, movie.title_kk, movie.title_original])
         cats = self._categories(movie)
 
-        slug = movie_slug(movie.id, display)
         path = f"/m/{slug}"
         canonical = f"{self._site}{path}"
         og_image = self._abs(movie.hero_image_url or movie.poster_url)
         telegram_url = movie_start_url(self._bot, SEO, movie.id)
 
         heading = f"{display} қазақша"
-        # Казахское название — в скобках рядом с узнаваемым, если они разные. Без него
-        # сниппет «Тачки 2 қазақша» не совпадал с запросом «көліктер 2»: по Search
-        # Console (28 дней до 25.09) тот давал 847 показов на 3-й позиции при CTR 4%,
-        # тогда как у «Кунг-фу панды», где названия совпадают, CTR 27–41%.
-        # Только если влезает целиком: обрезка съела бы «қазақша» и бренд — главное в title.
-        kk_alias = f" ({movie.title_kk})" if movie.title_kk != display else ""
-        title_tag = f"{display}{kk_alias} қазақша — көру онлайн | {BRAND}"
-        if len(title_tag) > _TITLE_MAX:
-            title_tag = f"{display}{kk_alias} қазақша | {BRAND}"
-        if len(title_tag) > _TITLE_MAX:
-            title_tag = _clip(f"{heading} | {BRAND}", _TITLE_MAX)
-
+        kk_alias = f" ({movie.title_kk})" if movie.title_kk.casefold() != display.casefold() else ""
         year = f" ({movie.year})" if movie.year else ""
-        lead = f"{display}{kk_alias}{year} — қазақ тілінде (на казахском) онлайн көру."
-        desc = _clip(f"{lead} {movie.description}" if movie.description else lead, _DESC_MAX)
+        # Сначала сокращаем бренд и второе название, не теряя язык и год.
+        title_tag = next(
+            (title for title in (
+                f"{display}{kk_alias} қазақша{year} | {BRAND}",
+                f"{display}{kk_alias} қазақша{year}",
+                f"{heading}{year} | {BRAND}",
+                f"{heading}{year}",
+            ) if len(title) <= _TITLE_MAX),
+            f"{_clip(display, _TITLE_MAX - len(year) - len(' қазақша'))} қазақша{year}",
+        )
+
+        # Названия уже есть в title. В описании оставляем место для сюжета.
+        intro = note.intro if note else " ".join(movie.description.split())
+        lead = f"«{movie.title_kk}»{year} қазақ тілінде."
+        if intro.startswith(f"«{movie.title_kk}»"):
+            # Не повторяем название из начала аннотации в одной строке дважды.
+            desc = _clip(f"Telegram-да қазақ тілінде көру. {intro}", _DESC_MAX)
+        elif intro:
+            desc = _clip(f"{lead} {intro}", _DESC_MAX)
+        else:
+            desc = _clip(f"{lead} Telegram-да көру үшін @{self._bot} ботын ашыңыз.", _DESC_MAX)
 
         kw_list = self._keyword_list(names, cats)
         keywords = ", ".join(kw_list)
@@ -190,6 +199,7 @@ class SeoBuilder:
             telegram_url=telegram_url,
             heading=heading,
             names=names,
+            note=note,
             categories=cats,
             jsonld=jsonld,
             crumbs=crumbs,
@@ -355,7 +365,8 @@ class SeoBuilder:
         data: dict[str, object] = {
             "@context": "https://schema.org",
             "@type": "Movie",
-            "name": f"{display} қазақша",
+            "@id": f"{canonical}#movie",
+            "name": display,
             "url": canonical,
             "image": og_image,
             "inLanguage": "kk",
@@ -379,16 +390,6 @@ class SeoBuilder:
             "expectsAcceptanceOf": {
                 "@type": "Offer",
                 "category": "subscription",
-                "availabilityStarts": _iso_date(movie.created_at),
             },
         }
         return _escape_for_script(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
-
-
-def _iso_date(dt: datetime | None) -> str:
-    """Дата для микроразметки. Нет `created_at` (старые строки) → сегодняшняя МЕСТНАЯ.
-
-    Именно местная и именно aware: контейнеры живут в UTC, и наивный `now()` рисовал бы
-    в разметке вчерашний день с полуночи до 05:00 по Казахстану.
-    """
-    return (dt if dt is not None else datetime.now(TZ)).date().isoformat()

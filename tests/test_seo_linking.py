@@ -132,3 +132,44 @@ def test_catalog_page_description_and_year_navigation() -> None:
     hub = builder.hub_seo(category_hub(CATEGORIES["disney"]), page_suffix=pager.title_suffix,
                           movies=[movie])
     assert "2-бет" in hub.description and "Мұзды өлке" in hub.description
+
+
+async def test_search_placeholder_redirects_but_real_search_exposes_noindex() -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    from app.api.routers.public_seo import catalog_page, robots
+    from app.config.settings import AppConfig
+    from fastapi import Request
+
+    config = AppConfig(public_origin="https://example.org")
+    request = Request({"type": "http", "method": "GET", "path": "/catalog"})
+    catalog, seo = AsyncMock(), Mock()
+    catalog.search_movies.return_value = []
+    seo.site_jsonld.return_value = "{}"
+    rules = bytes((await robots(config)).body).decode()
+    assert "Disallow: /catalog" not in rules
+    assert "Disallow: /api/" in rules and "Disallow: /tg/" in rules
+    old = await catalog_page(request, catalog, seo, config, 1, "{search_term_string}")
+    assert old.status_code == 301 and old.headers["location"] == "/catalog"
+    catalog.search_movies.assert_not_awaited()
+    result = await catalog_page(request, catalog, seo, config, 1, "Шрек")
+    assert 'name="robots" content="noindex, follow"' in bytes(result.body).decode()
+
+
+def test_movie_html_uses_one_poster_and_preserves_the_viewing_link() -> None:
+    builder = SeoBuilder("https://example.org", "test_bot")
+    movie = _movie(212, ["disney"], "Аңдар шаһары 2")
+    movie.title_ru = "Зверополис 2"
+    movie.year = 2025
+    movie.description = "Джуди мен Ник <бірге>."
+    meta = builder.movie_seo(movie)
+    html = _TEMPLATES.get_template("movie.html").render(
+        seo=meta, movie=movie, site_url="https://example.org",
+        bot_username="test_bot", site_jsonld=builder.site_jsonld(),
+    )
+    assert html.count('property="og:image"') == 1
+    assert 'property="og:image" content="https://example.org/posters/212.jpg"' in html
+    assert 'href="https://t.me/test_bot?start=seo-m_212"' in html
+    assert meta.note and meta.note.question in html
+    assert "Джуди мен Ник &lt;бірге&gt;" in html
+    assert "aggregateRating" not in html

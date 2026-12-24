@@ -96,3 +96,8 @@ def test_gap_appears_only_where_numbers_are_skipped() -> None:
 
 def test_last_page_neighbourhood_touches_the_end() -> None:
     assert _pager(21, 21).numbers == [1, None, 19, 20, 21]
+
+
+def test_first_song_page_links_directly_to_every_current_page() -> None:
+    assert _pager(1, 17, "/music/songs").numbers == list(range(1, 18))
+    assert None in _pager(1, 100).numbers

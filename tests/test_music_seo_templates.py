@@ -336,3 +336,30 @@ async def test_disabled_music_has_no_sitemap_or_artist_index(monkeypatch) -> Non
     request = Request({"type": "http", "method": "GET", "path": "/music/artist/mot"})
     response = await artist_page("mot", request, music, config)
     assert 'name="robots" content="noindex, follow"' in bytes(response.body).decode()
+
+
+async def test_old_music_links_do_not_send_listeners_to_an_unrelated_track() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.api.routers.music_seo import artist_page, track_page
+    from app.config.settings import AppConfig
+    from fastapi import Request
+
+    config = AppConfig(public_origin="https://example.org")
+    request = Request({"type": "http", "method": "GET", "path": "/music"})
+    music = AsyncMock()
+    music.artist.return_value = SimpleNamespace(name="Toregali Toreali")
+    artist = await artist_page("toregali-torali", request, music, config)
+    music.artist.assert_awaited_once_with("toregali toreali")
+    assert artist.status_code == 301
+    assert artist.headers["location"] == "/music/artist/toregali-toreali"
+
+    old = await track_page("296-toregali-torali-mening-tolqynym", request, music, config)
+    assert old.status_code == 302
+    assert old.headers["location"] == "/music/658-toregali-toreali-mening-tolqynym-remix"
+    music.details.assert_not_awaited()
+    music.details.return_value = SimpleNamespace(track=_track(296, "Here", "Alessia Cara"))
+    current = await track_page("296", request, music, config)
+    assert current.status_code == 301
+    assert current.headers["location"] == "/music/296-alessia-cara-here"

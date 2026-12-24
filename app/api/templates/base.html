@@ -25,7 +25,7 @@
     <meta property="og:site_name" content="{{ 'QazaqMusic' if section == 'music' else 'QazaqCinema' }}" />
     <meta property="og:locale" content="kk" />
     <meta property="og:locale:alternate" content="ru" />
-    <meta property="og:image" content="{{ site_url }}{{ logo }}" />
+    <meta property="og:image" content="{% block og_image %}{{ site_url }}{{ logo }}{% endblock %}" />
 
     <style>
       /* ── Токены ────────────────────────────────────────────────────────────

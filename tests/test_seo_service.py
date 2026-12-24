@@ -90,11 +90,11 @@ def test_og_image_falls_back_to_poster() -> None:
     assert meta.og_image == "https://qazaqcinema.kz/posters/abc.jpg"
 
 
-def test_description_within_limit_and_multilingual() -> None:
+def test_description_within_limit_and_specific_to_movie() -> None:
     meta = _seo().movie_seo(_movie())
     assert len(meta.description) <= 160
     assert "қазақ тілінде" in meta.description
-    assert "на казахском" in meta.description
+    assert "Фионаны" in meta.description
 
 
 def test_meta_keywords_are_short_names_and_brand() -> None:
@@ -124,7 +124,7 @@ def test_jsonld_is_valid_movie_schema() -> None:
     meta = _seo().movie_seo(_movie())
     data = json.loads(_unescape(meta.jsonld))
     assert data["@type"] == "Movie"
-    assert data["name"] == "Шрек қазақша"
+    assert data["name"] == "Шрек"
     assert "Shrek" in data["alternateName"]
     assert data["inLanguage"] == "kk"
     # Оценок у нас никто не ставит — рейтинга-«отзывов» в разметке быть не должно.
@@ -378,3 +378,31 @@ def test_movie_title_keeps_local_name_before_generic_words() -> None:
     assert "Мұзды өлке 2" in meta.title_tag
     assert "Холодное сердце 2" in meta.title_tag
     assert len(meta.title_tag) <= 65
+
+
+def test_sequel_has_distinct_names_and_editorial_text() -> None:
+    sequel = _seo().movie_seo(_movie(
+        id=210, title_ru="Головоломка 2", title_kk="Ойжұмбақ 2",
+        title_original="Inside Out 2", year=2024,
+    ))
+    original = _seo().movie_seo(_movie(
+        id=209, title_ru="Головоломка", title_kk="Ойжұмбақ", title_original="Inside Out", year=2015,
+    ))
+    assert sequel.path == "/m/210-golovolomka-2"
+    assert "2024" in sequel.title_tag and "Ойжұмбақ 2" in sequel.description
+    assert original.heading == "Головоломка қазақша"
+    assert original.note and sequel.note and original.note != sequel.note
+
+
+def test_long_movie_title_preserves_language_year_and_length() -> None:
+    meta = _seo().movie_seo(_movie(title_ru="Длинное имя " * 10, year=2020))
+    assert len(meta.title_tag) <= 65
+    assert meta.title_tag.endswith("қазақша (2020)")
+
+
+def test_plot_without_editorial_note_is_not_repeated_or_replaced() -> None:
+    meta = _seo().movie_seo(_movie(title_kk="Жол", title_ru=None, title_original=None,
+                                  description="«Жол» екі достың оқиғасы.", year=None))
+    assert meta.description.count("Жол") == 1
+    assert "екі достың оқиғасы" in meta.description
+    assert meta.note is None

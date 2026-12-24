@@ -3,16 +3,17 @@
 {% block title %}{{ seo.title_tag }}{% endblock %}
 {% block description %}{{ seo.description }}{% endblock %}
 
+{% block og_image %}{{ seo.og_image }}{% endblock %}
 {% block head %}
     <meta name="keywords" content="{{ seo.keywords }}" />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <link rel="canonical" href="{{ seo.canonical_url }}" />
     <meta property="og:type" content="video.movie" />
     <meta property="og:url" content="{{ seo.canonical_url }}" />
-    <meta property="og:title" content="{{ seo.heading }}" />
+    <meta property="og:title" content="{{ seo.title_tag }}" />
     <meta property="og:description" content="{{ seo.description }}" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="{{ seo.heading }}" />
+    <meta name="twitter:title" content="{{ seo.title_tag }}" />
     <meta name="twitter:description" content="{{ seo.description }}" />
     <meta name="twitter:image" content="{{ seo.og_image }}" />
     <script type="application/ld+json">{{ seo.jsonld | safe }}</script>
@@ -37,7 +38,7 @@
         <div class="movie-info">
           <h1>{{ seo.heading }}</h1>
           {% if seo.names|length > 1 %}
-          <p class="sub">{{ seo.names | join(" · ") }}</p>
+          <p class="sub">{{ seo.names[1:] | join(" · ") }}</p>
           {% endif %}
 
           <div class="chips facts">
@@ -53,18 +54,24 @@
             {% endfor %}
           </div>
 
-          <a class="cta" href="{{ seo.telegram_url }}" rel="nofollow">▶ Telegram-да көру</a>
-          <p class="note">
-            «{{ movie.title_kk }}» туындысын қазақ тілінде көру үшін
-            Telegram-да @{{ bot_username }} ботын ашыңыз.<br />
-            <span lang="ru">Каждый день один фильм доступен бесплатно.
-            Для остальных нужна подписка.</span>
-          </p>
+          <div class="desc">
+            <a class="cta" href="{{ seo.telegram_url }}" rel="nofollow">▶ Telegram-да көру</a>
+            <p class="note">
+              @{{ bot_username }} ботында күн сайын бір фильм тегін көрсетіледі.
+              Басқа фильмдерді көру үшін жазылым қажет.
+            </p>
+          </div>
 
           {% if movie.description %}
           <div class="desc">
             <h2 class="blockh">Сюжеті</h2>
             <p>{{ movie.description }}</p>
+          </div>
+          {% endif %}
+          {% if seo.note %}
+          <div class="desc">
+            <h2 class="blockh">Көргеннен кейін талқылайық</h2>
+            <p>{{ seo.note.question }}</p>
           </div>
           {% endif %}
         </div>

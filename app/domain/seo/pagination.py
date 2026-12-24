@@ -71,7 +71,8 @@ class Pagination:
         Крайние страницы остаются видимыми всегда: с них начинается обход и на них
         заканчивается, а «…» между ними экономит место, не отрезая путь.
         """
-        if self.pages <= _NUMBERS_FULL:
+        # С первой страницы даём прямой путь ко всем частям небольшого каталога.
+        if self.pages <= _NUMBERS_FULL or (self.page == 1 and self.pages <= 20):
             return list(range(1, self.pages + 1))
 
         window = range(

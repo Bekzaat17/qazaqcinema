@@ -338,10 +338,13 @@ async def catalog_page(
 
     Поиск живёт здесь, а не на своём пути: страницу результатов Google индексировать не
     рекомендует (`noindex`), поэтому отдельный адрес ей ничего не даёт, а `/catalog` уже
-    проксируется на api и уже описан в robots.
+    проксируется на api.
     """
     site = config.public_origin.rstrip("/")
     query = " ".join(q.split())
+    # Буквальный шаблон старого SearchAction остался в обходе Google.
+    if query == "{search_term_string}":
+        return RedirectResponse(url=_CATALOG_PATH, status_code=301)
     common = {
         "site_url": site,
         "bot_username": config.bot.username.lstrip("@"),
@@ -552,6 +555,9 @@ async def cinema_sitemap(
             continue
         meta = seo.movie_seo(movie)
         lastmod = movie.created_at.date().isoformat() if movie.created_at is not None else None
+        if meta.note:
+            # Дата публикации редакционных заметок, а не дата запроса карты.
+            lastmod = max(lastmod or "", "2026-12-24")
         urls.append(
             _url_entry(
                 meta.canonical_url,
@@ -584,9 +590,7 @@ async def robots(config: FromDishka[AppConfig]) -> PlainTextResponse:
         "Allow: /\n"
         "Disallow: /api/\n"
         "Disallow: /tg/\n"
-        # Результаты поиска и так под `noindex`; закрыть их и здесь — чтобы краулер не
-        # тратил бюджет обхода на бесконечные комбинации запросов.
-        "Disallow: /catalog?q=\n"
+        # Для /catalog?q= краулер должен видеть noindex в HTML.
         f"Sitemap: {site}/sitemap.xml\n"
     )
     return PlainTextResponse(content=body)

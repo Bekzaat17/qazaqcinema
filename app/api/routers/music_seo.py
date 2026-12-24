@@ -550,7 +550,9 @@ async def artist_page(
     music: FromDishka[MusicCatalogService],
     config: FromDishka[AppConfig],
 ) -> Response:
-    page = await music.artist(artist_key_from_slug(slug))
+    # Старое написание из Search Console. Для остальных имён сохраняем точный поиск.
+    lookup = "toregali-toreali" if slug == "toregali-torali" else slug
+    page = await music.artist(artist_key_from_slug(lookup))
     if page is None:
         raise HTTPException(status_code=404, detail="artist not found")
     canonical_slug = artist_slug(page.name)
@@ -709,6 +711,12 @@ async def track_page(
     music: FromDishka[MusicCatalogService],
     config: FromDishka[AppConfig],
 ) -> Response:
+    # После переимпорта id 296 принадлежит Alessia Cara. Для прежней ссылки
+    # доступен только ремикс, поэтому переход временный и только по полному адресу.
+    if slug == "296-toregali-torali-mening-tolqynym":
+        return RedirectResponse(
+            url="/music/658-toregali-toreali-mening-tolqynym-remix", status_code=302
+        )
     track_id = track_id_from_slug(slug)
     details = await music.details(track_id) if track_id is not None else None
     if details is None:
