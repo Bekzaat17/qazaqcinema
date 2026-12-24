@@ -9,10 +9,13 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Сначала метаданные + пакет (кэш слоя зависимостей), потом остальное.
+# Библиотеки — ДО кода и с точными версиями: правка кода не заставляет качать их заново
+# (с медленным каналом сервера это десятки минут), и на прод едет ровно то, что проверено.
+COPY requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock
+
 COPY pyproject.toml README.md ./
 COPY app ./app
-RUN pip install --no-cache-dir .
 
 COPY migrations ./migrations
 COPY alembic.ini ./
@@ -25,7 +28,8 @@ CMD ["python", "-m", "app.main"]
 
 # --- тестовый образ (в проде не участвует) ----------------------------------
 FROM runtime AS test
-RUN pip install --no-cache-dir ".[dev]"
+COPY requirements-dev.lock ./
+RUN pip install --no-cache-dir -r requirements-dev.lock
 COPY tests ./tests
 COPY scripts/*.py scripts/music_report.html ./scripts/
 CMD ["pytest"]

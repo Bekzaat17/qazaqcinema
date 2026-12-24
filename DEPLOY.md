@@ -223,6 +223,18 @@ git pull
 Миграции идут автоматически сервисом `migrate` ПЕРЕД api/bot. Перед крупным обновлением —
 `./start.sh backup`. Пополнили `content/` — после деплоя `./start.sh seed`.
 
+Версии библиотек закреплены в `requirements.lock` (прод) и `requirements-dev.lock` (проверки):
+образ ставится только из них. Добавили библиотеку в `pyproject.toml` — пересоберите оба файла:
+```bash
+for x in "requirements.lock ." "requirements-dev.lock .[dev]"; do set -- $x
+  docker run --rm -v "$PWD:/src:ro" python:3.13-slim sh -c "mkdir /b && cd /src \
+    && cp -r pyproject.toml README.md app /b && cd /b && pip install -q -c /src/requirements-dev.lock '$2' >&2 \
+    && echo '# Точные версии библиотек, собирается командой из DEPLOY.md §9 — руками не править.' \
+    && pip freeze --exclude qazaqcinema" > "/tmp/$1" && mv "/tmp/$1" "$1"
+done
+```
+`-c` держит остальные версии на месте; чтобы обновить всё сразу, уберите его и прогоните проверки.
+
 ⚠️ **Ручной `docker compose up` рвёт креды к БД.** Compose резолвит `env_file: ${ENV_FILE:-.env}`,
 и `--env-file` на эту переменную НЕ влияет — она уйдёт в дефолт `.env` (dev-пароль), тогда как
 живой Postgres хранит прод-пароль, заданный при инициализации тома. Итог —
