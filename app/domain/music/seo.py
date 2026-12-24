@@ -129,30 +129,40 @@ def playlist_path(share_code: str) -> str:
     return f"{PLAYLIST_PREFIX}{share_code}"
 
 
+def music_title(subject: str, extra: str) -> str:
+    full = f"{subject}{extra} | QazaqMusic"
+    return full if len(full) <= 70 else f"{subject} | QazaqMusic"
+
+
+def _description(main: str, more: str) -> str:
+    full = f"{main} {more}"
+    return full if len(full) <= 160 else main
+
+
 def track_title_tag(performer: str, title: str) -> str:
-    return f"{performer} — {title} тыңдау, слушать | QazaqMusic"[:70]
+    return music_title(f"{performer} — {title}", " тыңдау, слушать")
 
 
 def track_description(performer: str, title: str, listeners: int, seconds: int = 0) -> str:
     duration = f" ({clock(seconds)})" if seconds else ""
     heard = f" {listeners} адам тыңдады." if listeners else ""
-    return (
-        f"{performer} — «{title}»{duration}. Telegram-да тегін тыңдаңыз.{heard} "
-        f"Слушайте трек и другие песни исполнителя в QazaqMusic."
-    )[:160]
+    return _description(
+        f"{performer} — «{title}»{duration}. Telegram-да тегін тыңдаңыз.{heard}",
+        "Слушайте трек в QazaqMusic.",
+    )
 
 
 def artist_title_tag(name: str, count: int) -> str:
-    return f"{name} — әндері ({count}) · слушать песни | QazaqMusic"[:70]
+    return music_title(f"{name} — әндері ({count})", " · слушать песни")
 
 
 def artist_description(name: str, count: int, titles: Iterable[str] = ()) -> str:
     sample = ", ".join(f"«{t}»" for t in list(dict.fromkeys(titles))[:3])
     examples = f" — {sample}" if sample else ""
-    return (
-        f"{name} әндері. QazaqMusic каталогында {count} ән{examples}. "
-        f"Слушайте песни {name} бесплатно в Telegram."
-    )[:160]
+    main = f"{name} әндері. QazaqMusic каталогында {count} ән"
+    if len(main + examples) > 159:
+        examples = ""
+    return _description(f"{main}{examples}.", f"Слушайте песни {name} бесплатно в Telegram.")
 
 
 def iso_duration(seconds: int) -> str:

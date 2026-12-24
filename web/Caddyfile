@@ -109,7 +109,7 @@
 		respond 404
 	}
 
-	# SPA: всё остальное — статика с клиентским роутингом (any path → index.html).
+	# Mini App открывается на / с параметрами. Неизвестные пути должны вернуть 404.
 	#
 	# Кэш-заголовки тут не мелочь, а причина, по которой юзеры видели старую версию, пока
 	# вручную не перезайдут. Без явного Cache-Control браузер (и WebView Telegram) кэширует
@@ -131,7 +131,9 @@
 		@entry not path /assets/*
 		header @entry Cache-Control "no-cache"
 
-		try_files {path} /index.html
+		@ui path /ui-kit /ui-kit/
+		header @ui X-Robots-Tag "noindex"
+		rewrite @ui /index.html
 		file_server
 	}
 }

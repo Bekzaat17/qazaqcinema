@@ -11,6 +11,7 @@ from app.domain.music.playlist import (
     MAX_PLAYLISTS_PER_USER,
     MAX_TRACKS_PER_PLAYLIST,
     Playlist,
+    check_public_title,
     new_share_code,
     playlist_title,
 )
@@ -74,20 +75,30 @@ class PlaylistService:
         playlist = await self._playlists.by_share_code(share_code)
         return await self._view(playlist) if playlist else None
 
-    async def rename(self, owner_id: int, playlist_id: int, title: str, now: datetime) -> bool:
-        if await self._owned(owner_id, playlist_id) is None:
+    async def update(
+        self, owner_id: int, playlist_id: int, now: datetime, *,
+        title: str | None = None, is_public: bool | None = None,
+    ) -> bool:
+        current = await self._owned(owner_id, playlist_id)
+        if current is None:
             return False
-        await self._playlists.rename(playlist_id, playlist_title(title), now)
+        name = playlist_title(title) if title is not None else current.title
+        public = current.is_public if is_public is None else is_public
+        if public:
+            check_public_title(name)
+        if title is not None:
+            await self._playlists.rename(playlist_id, name, now)
+        if is_public is not None:
+            await self._playlists.set_public(playlist_id, is_public, now)
         return True
+
+    async def rename(self, owner_id: int, playlist_id: int, title: str, now: datetime) -> bool:
+        return await self.update(owner_id, playlist_id, now, title=title)
 
     async def set_public(
         self, owner_id: int, playlist_id: int, is_public: bool, now: datetime
     ) -> bool:
-        """«Бәріне көрсету»: плейлист появляется у всех на главной."""
-        if await self._owned(owner_id, playlist_id) is None:
-            return False
-        await self._playlists.set_public(playlist_id, is_public, now)
-        return True
+        return await self.update(owner_id, playlist_id, now, is_public=is_public)
 
     async def list_public(self, limit: int) -> list[Playlist]:
         return await self._playlists.list_public(limit)

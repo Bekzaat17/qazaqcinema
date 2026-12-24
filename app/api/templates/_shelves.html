@@ -18,9 +18,6 @@
       <span class="shot">
         <img src="{{ site_url }}{{ it.movie.poster_url | thumb }}" alt="{{ it.seo.heading }}"
              width="132" height="198" loading="lazy" decoding="async" />
-        {% if it.movie.rating is not none %}
-        <span class="rate">★ {{ "%.1f"|format(it.movie.rating) }}</span>
-        {% endif %}
       </span>
       <span class="t">{{ it.seo.heading }}</span>
       {% if it.movie.year %}<span class="s">{{ it.movie.year }}</span>{% endif %}

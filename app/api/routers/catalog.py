@@ -16,6 +16,7 @@ from app.api.schemas.movie import (
     CategoryCountOut,
     MovieOut,
     MoviePageOut,
+    MovieSearchOut,
     PlayOut,
     ShelfOut,
 )
@@ -25,6 +26,7 @@ from app.application.services.catalog_service import CatalogService
 from app.application.services.playback_service import PlaybackOutcome, PlaybackService
 from app.application.services.referral_service import ReferralService
 from app.domain.catalog.daily import day_index
+from app.domain.catalog.search import suggestion
 from app.domain.entities.user import User
 
 # Казахские подписи полок главной (presentation — сервис отдаёт только ключи fresh/popular).
@@ -102,14 +104,19 @@ async def browse_movies(
     return Response(content=body, media_type="application/json")
 
 
-@router.get("/search", response_model=list[MovieOut])
+@router.get("/search", response_model=list[MovieOut] | MovieSearchOut)
 async def search_movies(
     catalog: FromDishka[CatalogService],
-    q: str,
+    q: str = Query(..., max_length=100),
     _user: User = Depends(get_current_user),
-) -> list[MovieOut]:
+    with_hint: bool = False,
+) -> list[MovieOut] | MovieSearchOut:
     movies = await catalog.search_movies(q)
-    return [MovieOut.from_domain(movie) for movie in movies]
+    items = [MovieOut.from_domain(movie) for movie in movies]
+    if with_hint:
+        hint = suggestion(q.strip(), movies)
+        return MovieSearchOut(items=items, suggestion=hint.label if hint else None)
+    return items
 
 
 @router.get("/home", response_model=CatalogHomeOut)

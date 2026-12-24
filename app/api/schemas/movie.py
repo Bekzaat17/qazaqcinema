@@ -39,6 +39,11 @@ class MovieOut(BaseModel):
         )
 
 
+class MovieSearchOut(BaseModel):
+    items: list[MovieOut]
+    suggestion: str | None = None
+
+
 class PlayOut(BaseModel):
     """Ответ `/play`: видео отправлено в чат пользователя с ботом (не через HTTP)."""
 

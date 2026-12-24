@@ -14,6 +14,7 @@ from app.application.ports.repositories import MovieRepository, SortDir, SortFie
 from app.application.services.daily_service import DailyMovieService
 from app.domain.catalog.categories import CATEGORIES
 from app.domain.catalog.daily import free_until
+from app.domain.catalog.search import cyrillic_variant, search_term, section_for
 from app.domain.entities.movie import Movie
 from app.domain.seo.hubs import Hub, HubOrder
 
@@ -143,7 +144,24 @@ class CatalogService:
         normalized = query.strip()
         if not normalized:
             return []
-        return await self._movies.search(normalized)
+        term = search_term(normalized)
+        section = section_for(term)
+        if section and section.category:
+            items, _ = await self._movies.list_page(
+                categories=[section.category], sort="popular", direction="desc",
+                offset=0, limit=CATALOG_PAGE_MAX,
+            )
+            return items
+        results = await self._movies.search(term)
+        variant = cyrillic_variant(term)
+        if variant and not any(
+            term.casefold() in name.casefold()
+            for m in results for name in (m.title_kk, m.title_ru, m.title_original) if name
+        ):
+            alternatives = await self._movies.search(variant)
+            seen = {m.id for m in alternatives}
+            return alternatives + [m for m in results if m.id not in seen]
+        return results
 
     async def get_movie(self, movie_id: int) -> Movie | None:
         return await self._movies.get(movie_id)

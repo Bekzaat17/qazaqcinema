@@ -309,7 +309,7 @@ export const api = {
   categories: () => request<CategoryCount[]>("/api/movies/categories"),
 
   searchMovies: (q: string) =>
-    request<Movie[]>(`/api/movies/search?q=${encodeURIComponent(q)}`),
+    request<{ items: Movie[]; suggestion: string | null }>(`/api/movies/search?with_hint=true&q=${encodeURIComponent(q)}`),
 
   getMovie: (id: number) => request<Movie>(`/api/movies/${id}`),
 

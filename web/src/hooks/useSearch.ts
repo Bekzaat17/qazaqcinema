@@ -28,6 +28,7 @@ export interface Search {
   setQuery: (q: string) => void;
   /** Найденное; `null` — поиск не запускался либо сорвался (см. `failed`). */
   results: Movie[] | null;
+  suggestion: string | null;
   searching: boolean;
   /** Спросить не удалось. Отдельно от `results === []`: «не нашлось» и «не смог
    *  спросить» — разные ответы юзеру. */
@@ -39,6 +40,7 @@ export interface Search {
 export function useSearch(): Search {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Movie[] | null>(null);
+  const [suggestion, setSuggestion] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -55,6 +57,8 @@ export function useSearch(): Search {
 
   useEffect(() => {
     const q = query.trim();
+    const id = ++reqId.current;
+    setSuggestion(null);
     if (q.length < MIN_QUERY_LEN) {
       setResults(null);
       setFailed(false);
@@ -62,14 +66,14 @@ export function useSearch(): Search {
       return;
     }
     setSearching(true);
-    const id = ++reqId.current;
     const timer = setTimeout(() => {
       api
         .searchMovies(q)
         .then((res) => {
           if (id !== reqId.current) return;
           setFailed(false);
-          setResults(res);
+          setResults(res.items);
+          setSuggestion(res.suggestion);
         })
         .catch(() => {
           // ⚠️ НЕ `setResults([])`: пустой массив рисует «Ештеңе табылмады», то есть
@@ -94,7 +98,7 @@ export function useSearch(): Search {
   // таких запросов и собирается очередь на озвучку.
   useEffect(() => {
     const q = query.trim();
-    if (q.length < MIN_QUERY_LEN || results === null) return;
+    if (q.length < MIN_QUERY_LEN || searching || results === null) return;
     const found = results.length;
     const timer = setTimeout(() => {
       // Фоном и молча: аналитика спроса не имеет права ни задержать выдачу результатов,
@@ -102,7 +106,7 @@ export function useSearch(): Search {
       void api.trackSearch(q, found).catch(() => {});
     }, TRACK_MS);
     return () => clearTimeout(timer);
-  }, [query, results]);
+  }, [query, results, searching]);
 
-  return { query, setQuery, results, searching, failed, retry };
+  return { query, setQuery, results, suggestion, searching, failed, retry };
 }

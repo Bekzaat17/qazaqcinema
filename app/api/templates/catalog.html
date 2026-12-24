@@ -37,7 +37,11 @@
       <div class="head">
         {% if query %}
         <h1>«{{ query }}» бойынша іздеу</h1>
-        <p class="lead">Каталогтан табылғаны. — Результаты поиска по каталогу.</p>
+        {% if hint and hint_path %}
+        <p class="lead" lang="ru">Возможно, вы имели в виду
+          <a class="chip" href="{{ hint_path }}">«{{ hint.label }}»</a>?
+        </p>
+        {% endif %}
         {% else %}
         <h1>Қазақша фильмдер, мультфильмдер мен аниме{{ pager.title_suffix }}</h1>
         <p class="sub">Мультфильмы, аниме и фильмы на казахском языке</p>

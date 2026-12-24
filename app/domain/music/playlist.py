@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime
@@ -34,6 +35,19 @@ class Playlist:
 def playlist_title(raw: str | None) -> str:
     title = " ".join((raw or "").split())[:TITLE_MAX].strip()
     return title or DEFAULT_TITLE
+
+
+class UnsafePlaylistTitleError(ValueError):
+    """Ссылки и рекламные контакты не публикуем в общем каталоге."""
+
+
+def check_public_title(title: str) -> None:
+    if re.search(
+        r"(?i)https?://|www\.|@\w{3,}|(?:[\w-]+\.)+(?:com|org|net|ru|kz|me|io|xyz|рф|қаз)\b"
+        r"|(\b\w{3,}\b)(?:\s+\1\b){3,}",
+        title,
+    ):
+        raise UnsafePlaylistTitleError
 
 
 def new_share_code() -> str:

@@ -50,6 +50,7 @@ from app.domain.music.seo import (
     iso_duration,
     mix_path,
     music_keywords,
+    music_title,
     playlist_path,
     track_description,
     track_id_from_slug,
@@ -596,6 +597,13 @@ async def artist_page(
         "jsonld": _script(jsonld),
     }
     blocks = [_Block("Әндері", _views(page.tracks), [])]
+    if count == 1 and page.tracks[0].id is not None:
+        single = page.tracks[0]
+        meta["telegram_url"] = f"https://t.me/{_bot(config)}?start=seo-t_{single.id}"
+        meta["cta"] = f"«{single.title}» әнін тыңдау"
+        details = await music.details(page.tracks[0].id)
+        if details and details.similar:
+            blocks.append(_Block("Тағы тыңдаңыз", _views(details.similar), []))
     return _TEMPLATES.TemplateResponse(
         request,
         "music_list.html",
@@ -635,7 +643,7 @@ async def playlist_page(
     )[:160]
     meta = {
         "keywords": collection_keywords(playlist.title, performers),
-        "title": f"«{playlist.title}» плейлисі — {count} ән тыңдау | QazaqMusic"[:70],
+        "title": music_title(f"«{playlist.title}»", f" плейлисі — {count} ән тыңдау"),
         "description": description,
         "canonical": f"{site}{playlist_path(playlist.share_code)}",
         "og_type": "music.playlist",
@@ -679,7 +687,7 @@ async def search_page(
     site = _site(config)
     bot = _bot(config)
     meta = {
-        "title": f"«{query}» — ән іздеу | QazaqMusic"[:70],
+        "title": music_title(f"«{query}»", " — ән іздеу"),
         "description": f"«{query}» бойынша табылған әндер — Telegram-да тегін тыңдау.",
         "canonical": f"{site}{MUSIC_PATH}",
         "robots": "noindex, follow",

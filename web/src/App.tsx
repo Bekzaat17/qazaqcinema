@@ -446,14 +446,28 @@ export default function App() {
         // условия юзер вместо объяснения увидел бы главную с полками — как будто поиск
         // и не запускался.
         (search.results !== null || search.failed ? (
-          <SearchResults
-            query={search.query}
-            results={search.results ?? []}
-            searching={search.searching}
-            failed={search.failed}
-            onRetry={search.retry}
-            onSelect={setSelected}
-          />
+          <>
+            {search.suggestion && !search.searching && !search.failed && (
+              <p className="px-4 pt-3 text-sm text-zinc-300" lang="ru">
+                Возможно, вы имели в виду{" "}
+                <button
+                  type="button"
+                  className="py-2 font-semibold text-blue-400 underline underline-offset-4"
+                  onClick={() => search.setQuery(search.suggestion ?? search.query)}
+                >
+                  {search.suggestion}
+                </button>?
+              </p>
+            )}
+            <SearchResults
+              query={search.query}
+              results={search.results ?? []}
+              searching={search.searching}
+              failed={search.failed}
+              onRetry={search.retry}
+              onSelect={setSelected}
+            />
+          </>
         ) : shelves.length === 0 && !hero ? (
           <CatalogEmpty />
         ) : (

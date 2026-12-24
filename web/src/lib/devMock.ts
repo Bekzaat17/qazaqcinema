@@ -129,6 +129,7 @@ export function mockJson<T>(path: string, init?: RequestInit): Promise<T> {
   else if (p === "/api/movies/search") {
     const term = (q.get("q") ?? "").toLowerCase();
     data = MOVIES.filter((m) => `${m.title_kk} ${m.title_original}`.toLowerCase().includes(term));
+    if (q.has("with_hint")) data = { items: data, suggestion: null };
   } else if (p === "/api/movies") data = browse(q);
   else if (/^\/api\/movies\/\d+\/play$/.test(p))
     data = { status: "sent", gift: q.get("use_weekly_pick") === "true" };

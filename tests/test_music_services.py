@@ -674,3 +674,19 @@ async def test_suggested_track_does_not_fulfil_a_longer_request() -> None:
     await service.ingest(AudioUpload("id", "uid", 155, "Ұмытпа", "Rafa"), 42, _NOW)
     assert fold("Ұмытпа сені жоқ") not in requests.fulfilled
     assert await service.request(1, "Ұмытпа сені жоқ", _NOW) == 1
+
+
+async def test_public_title_checked_before_both_changes() -> None:
+    import pytest
+    from app.domain.music.playlist import UnsafePlaylistTitleError
+
+    service, playlists, _ = await _playlists()
+    source = await service.create(1, "Той", _NOW)
+    assert source and source.id
+    with pytest.raises(UnsafePlaylistTitleError):
+        await service.update(1, source.id, _NOW, title="t.me/spam", is_public=True)
+    assert playlists.rows[source.id].title == "Той"
+    assert await service.set_public(1, source.id, True, _NOW)
+    with pytest.raises(UnsafePlaylistTitleError):
+        await service.rename(1, source.id, "@spam", _NOW)
+    assert await service.update(1, source.id, _NOW, title="@private", is_public=False)

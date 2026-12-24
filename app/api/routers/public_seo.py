@@ -54,6 +54,7 @@ from app.application.services.seo_service import HubSeo, MovieSeo, SeoBuilder
 from app.config.music import ALL_MIXES
 from app.config.settings import AppConfig
 from app.domain.catalog.categories import Category, get_category
+from app.domain.catalog.search import suggestion
 from app.domain.entities.movie import Movie
 from app.domain.music import seo as music_seo
 from app.domain.music.seo import (
@@ -270,6 +271,26 @@ async def games_page() -> Response:
     return RedirectResponse(url=_CATALOG_PATH, status_code=301)
 
 
+# Привязка по названию и году защищает от случайного совпадения id в другой базе.
+_PAIRS = (
+    ((209, "Ойжұмбақ", 2015), (210, "Ойжұмбақ 2", 2024)),
+    ((211, "Аңдар шаһары", 2016), (212, "Аңдар шаһары 2", 2025)),
+    ((215, "Моана", 2016), (216, "Моана 2", 2024)),
+    ((78, "Арктика сақшылары", 2019), (174, "Арктика қорғаушылары", 2019)),
+)
+
+
+async def _companion(movie: Movie, catalog: CatalogService, seo: SeoBuilder) -> _CatalogItem | None:
+    key = (movie.id, movie.title_kk, movie.year)
+    for pair in _PAIRS:
+        if key in pair:
+            target = pair[1] if key == pair[0] else pair[0]
+            other = await catalog.get_movie(target[0])
+            if other and (other.id, other.title_kk, other.year) == target:
+                return _CatalogItem(other, seo.movie_seo(other))
+    return None
+
+
 @router.get("/m/{slug}", response_class=HTMLResponse)
 async def movie_page(
     slug: str,
@@ -292,10 +313,11 @@ async def movie_page(
     if slug != meta.slug:
         return RedirectResponse(url=meta.path, status_code=301)
 
+    companion = await _companion(movie, catalog, seo)
     related = [
         _CatalogItem(m, seo.movie_seo(m))
         for m in await catalog.related(movie, _RELATED_LIMIT)
-        if m.id is not None
+        if m.id is not None and (not companion or m.id != companion.movie.id)
     ]
 
     nav = await _nav(catalog, seo, active=None, shelves=True)
@@ -317,6 +339,7 @@ async def movie_page(
             "movie": movie,
             "seo": meta,
             "related": related,
+            "companion": companion,
             "year_path": year_path,
             "site_url": config.public_origin.rstrip("/"),
             "bot_username": config.bot.username.lstrip("@"),
@@ -357,6 +380,13 @@ async def catalog_page(
         items = [
             _CatalogItem(m, seo.movie_seo(m)) for m in found[:_SEARCH_LIMIT] if m.id is not None
         ]
+        hint = suggestion(query, [it.movie for it in items])
+        hint_path = None
+        if hint:
+            if hint.category:
+                hint_path = f"/catalog/{hint.category}"
+            else:
+                hint_path = next(it.seo.path for it in items if it.movie.id == hint.movie_id)
         # `noindex, follow`: страницу в индекс не пускаем, но ссылки с неё краулер
         # обходит — карточки фильмов от этого только выигрывают. Фильтров тут нет: они
         # относятся к каталогу, а не к выборке по запросу, и сбрасывали бы сам запрос.
@@ -367,6 +397,8 @@ async def catalog_page(
                 **common,
                 "items": items,
                 "pager": None,
+                "hint": hint,
+                "hint_path": hint_path,
                 "total": 0,
                 "robots": "noindex, follow",
                 "jsonld": "",
@@ -620,7 +652,8 @@ async def llms_txt(
         ),
         details=[
             "Смотреть можно только в Telegram: сайт показывает каталог, а видео выдаёт бот "
-            f"@{bot} (Mini App). Каждый день один фильм бесплатно, остальное — по подписке.",
+            f"@{bot} (Mini App). Один фильм в день бесплатно. Участники канала могут выбрать "
+            "ещё один бесплатный фильм в неделю. Остальные доступны по подписке.",
             "Каждая страница фильма — название на казахском и русском, год, описание и "
             "разделы; страницы разделов собирают фильмы по теме, году и популярности.",
         ],

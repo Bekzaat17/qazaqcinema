@@ -51,6 +51,7 @@ from app.config.music import ALL_MIXES, CHART_MIXES
 from app.config.settings import AppConfig
 from app.domain.entities.user import User
 from app.domain.music.collections import get_collection
+from app.domain.music.playlist import UnsafePlaylistTitleError
 from app.domain.music.search import exact_song, related_song, specific_song
 from app.domain.music.seo import artist_key_from_slug, artist_slug
 from app.domain.music.track import track_key
@@ -344,12 +345,12 @@ async def update_playlist(
     user: User = Depends(get_current_user),
 ) -> None:
     """Переименовать и/или открыть всем («Бәріне көрсету»)."""
-    now = _now()
-    found = True
-    if body.title is not None:
-        found = await playlists.rename(user.telegram_id, playlist_id, body.title, now)
-    if found and body.is_public is not None:
-        found = await playlists.set_public(user.telegram_id, playlist_id, body.is_public, now)
+    try:
+        found = await playlists.update(
+            user.telegram_id, playlist_id, _now(), title=body.title, is_public=body.is_public
+        )
+    except UnsafePlaylistTitleError as exc:
+        raise HTTPException(status_code=422, detail="unsafe_playlist_title") from exc
     if not found:
         raise HTTPException(status_code=404, detail="playlist_not_found")
 

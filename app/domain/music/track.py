@@ -31,6 +31,7 @@ UNTITLED = "Атаусыз трек"
 
 # Хвосты, которые музыкальные каналы и сайты вшивают в имя файла и в теги.
 _JUNK = (
+    re.compile(r"\[(?:[a-z0-9-]+\.)+(?:kz|ru|com|net|org)\]", re.IGNORECASE),
     re.compile(r"\((?:www\.|https?://|@)[^)]*\)", re.IGNORECASE),
     re.compile(r"\[(?:www\.|https?://|@)[^\]]*\]", re.IGNORECASE),
     re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE),

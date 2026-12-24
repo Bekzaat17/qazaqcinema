@@ -372,7 +372,7 @@
         <form class="search" action="/catalog" method="get" role="search">
           <label for="q" hidden>Іздеу</label>
           <input id="q" name="q" type="search" value="{{ query|default('', true) }}"
-                 autocomplete="off" placeholder="Фильм іздеу / Поиск…" />
+                 maxlength="100" autocomplete="off" placeholder="Фильм іздеу / Поиск…" />
           <button type="submit">Іздеу</button>
         </form>
         {% endif %}

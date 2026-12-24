@@ -46,9 +46,6 @@
             {% if year_path %}<a class="chip" href="{{ year_path }}">{{ movie.year }}</a>
             {% else %}<span class="chip">{{ movie.year }}</span>{% endif %}
             {%- endif %}
-            {% if movie.rating is not none %}
-            <span class="chip star">★ {{ "%.1f"|format(movie.rating) }}</span>
-            {% endif %}
             {% for cat in seo.categories %}
             <a class="chip" href="/catalog/{{ cat.slug }}">{{ cat.title_kk }}</a>
             {% endfor %}
@@ -57,11 +54,25 @@
           <div class="desc">
             <a class="cta" href="{{ seo.telegram_url }}" rel="nofollow">▶ Telegram-да көру</a>
             <p class="note">
-              @{{ bot_username }} ботында күн сайын бір фильм тегін көрсетіледі.
+              @{{ bot_username }} ботын іске қосып, шағын қолданбадан фильмді сұраңыз.
+              Бот қолжетімді видеоны чатқа жібереді. Күн сайын бір фильм тегін.
+              Арнаға жазылғандар аптасына тағы бір фильмді тегін таңдай алады.
               Басқа фильмдерді көру үшін жазылым қажет.
             </p>
           </div>
 
+          {% if companion %}
+          <div class="desc">
+            <h2 class="blockh">{{ "Каталогтағы басқа нұсқа" if movie.year == companion.movie.year else "Көру реті" }}</h2>
+            {% for part in [movie, companion.movie]|sort(attribute="year") %}
+              {% if part.id == movie.id %}
+              <span class="chip" aria-current="page">{{ part.title_kk }} ({{ part.year }})</span>
+              {% else %}
+              <a class="chip" href="{{ companion.seo.path }}">{{ part.title_kk }} ({{ part.year }})</a>
+              {% endif %}
+            {% endfor %}
+          </div>
+          {% endif %}
           {% if movie.description %}
           <div class="desc">
             <h2 class="blockh">Сюжеті</h2>
@@ -86,9 +97,6 @@
             <span class="shot">
               <img src="{{ site_url }}{{ it.movie.poster_url | thumb }}" alt="{{ it.seo.heading }}"
                    width="132" height="198" loading="lazy" decoding="async" />
-              {% if it.movie.rating is not none %}
-              <span class="rate">★ {{ "%.1f"|format(it.movie.rating) }}</span>
-              {% endif %}
             </span>
             <span class="t">{{ it.seo.heading }}</span>
             {% if it.movie.year %}<span class="s">{{ it.movie.year }}</span>{% endif %}

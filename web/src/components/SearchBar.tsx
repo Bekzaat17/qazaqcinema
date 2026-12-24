@@ -17,6 +17,7 @@ export default function SearchBar({ value, onChange }: SearchBarProps) {
           onChange={(e) => onChange(e.target.value)}
           type="text"
           inputMode="search"
+          maxLength={100}
           placeholder="Фильм іздеу…"
           className="w-full bg-transparent text-[15px] text-text placeholder:text-faint focus:outline-none"
         />
