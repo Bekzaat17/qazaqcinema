@@ -193,6 +193,11 @@ logrotate -d /etc/logrotate.conf | grep -i error
 35 21 * * * /root/searchconsole_report.py >/dev/null 2>>/root/logs/searchconsole_report.cron.log
 ```
 
+### IndexNow
+С ключом `INDEXNOW_KEY` в `.env.prod` бот сам сообщает Яндексу и Bing адрес каждого нового
+фильма сразу после `/add` (Google протокол не поддерживает). Ключ открыт по `/indexnow.txt`.
+Проверка: `./start.sh logs bot | grep IndexNow` — «принято» после добавления фильма.
+
 ### Проверка видимости после публикации
 
 1. Проверьте в Search Console главную, `/catalog`, `/catalog/disney`, `/catalog/anime`,

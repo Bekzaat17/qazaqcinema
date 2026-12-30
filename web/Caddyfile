@@ -102,6 +102,9 @@
 	handle /robots.txt {
 		reverse_proxy api:8000
 	}
+	handle /indexnow.txt {
+		reverse_proxy api:8000
+	}
 	handle /llms.txt {
 		reverse_proxy api:8000
 	}

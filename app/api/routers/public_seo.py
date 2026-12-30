@@ -11,6 +11,7 @@ Google не индексирует SPA Mini App (контент рисует JS 
   GET /catalog/<slug>  — страница-хаб: раздел (`kids`), подборка (`new`, `popular`)
                          или год (`2024`) — широкие запросы + 2-й уровень связей
   GET /sitemap.xml     — индекс карт кино и музыки
+  GET /indexnow.txt    — ключ IndexNow: подтверждает, что адреса шлёт сам сайт
   GET /robots.txt      — разрешение обхода + ссылка на sitemap
   GET /llms.txt        — то же для языковых моделей: что за сайт и куда смотреть (Markdown)
 
@@ -626,6 +627,13 @@ async def robots(config: FromDishka[AppConfig]) -> PlainTextResponse:
         f"Sitemap: {site}/sitemap.xml\n"
     )
     return PlainTextResponse(content=body)
+
+
+@router.get("/indexnow.txt", include_in_schema=False)
+async def indexnow_key(config: FromDishka[AppConfig]) -> PlainTextResponse:
+    if not config.indexnow_key:
+        raise HTTPException(status_code=404, detail="indexnow_disabled")
+    return PlainTextResponse(content=config.indexnow_key)
 
 
 @router.get("/llms.txt", include_in_schema=False)

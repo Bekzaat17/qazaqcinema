@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from app.application.ports.images import POSTER, POSTER_THUMB, ImageSpec
 from app.application.services.ingestion_service import MovieIngestionService
 from app.application.services.poster_service import PosterService
+from app.application.services.seo_service import SeoBuilder
 from app.domain.catalog.notifications import NotificationMode
 from app.domain.entities.movie import Movie
 from app.domain.entities.season import Season
@@ -76,6 +78,19 @@ class _FakeCache:
 
 
 _NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+_SEO = SeoBuilder("https://qazaqcinema.kz", "qazaqcinema_bot")
+
+
+class _FakeSearchPing:
+    def __init__(self, *, broken: bool = False) -> None:
+        self.urls: list[str] = []
+        self._broken = broken
+
+    async def submit(self, urls: Sequence[str]) -> bool:
+        if self._broken:
+            raise RuntimeError("search ping is down")
+        self.urls.extend(urls)
+        return True
 
 
 class _FakeBroadcast:
@@ -123,7 +138,7 @@ async def test_ingest_saves_poster_persists_and_notifies() -> None:
     channel = _FakeChannel()
     service = MovieIngestionService(
         movies, _FakeSeasons(), notifier, PosterService(images, posters), cache,
-        broadcast, channel, _FakeReengagement(),
+        broadcast, channel, _FakeReengagement(), _SEO, _FakeSearchPing(),
     )
 
     movie = await service.ingest(
@@ -166,7 +181,7 @@ async def test_ingest_stores_exactly_one_image() -> None:
     movies, posters, images = _FakeMovies(), _FakePosters(), _FakeImages()
     service = MovieIngestionService(
         movies, _FakeSeasons(), _FakeNotifier(), PosterService(images, posters), _FakeCache(),
-        _FakeBroadcast(), _FakeChannel(), _FakeReengagement(),
+        _FakeBroadcast(), _FakeChannel(), _FakeReengagement(), _SEO, _FakeSearchPing(),
     )
 
     movie = await service.ingest(
@@ -201,7 +216,7 @@ async def test_ingest_without_notify_keeps_the_queue_silent_but_posts_to_channel
     service = MovieIngestionService(
         movies, _FakeSeasons(), _FakeNotifier(),
         PosterService(_FakeImages(), _FakePosters()), cache, broadcast, channel,
-        _FakeReengagement(),
+        _FakeReengagement(), _SEO, _FakeSearchPing(),
     )
 
     movie = await service.ingest(
@@ -242,7 +257,7 @@ async def test_ingest_episode_of_existing_season_reuses_its_fields() -> None:
     seasons = _FakeSeasons([season])
     service = MovieIngestionService(
         movies, seasons, _FakeNotifier(), PosterService(images, posters), _FakeCache(),
-        _FakeBroadcast(), _FakeChannel(), _FakeReengagement(),
+        _FakeBroadcast(), _FakeChannel(), _FakeReengagement(), _SEO, _FakeSearchPing(),
     )
 
     first = await service.ingest(
@@ -272,7 +287,7 @@ async def test_explicit_notification_mode_controls_all_announcements() -> None:
         broadcast, channel, posters = _FakeBroadcast(), _FakeChannel(), _FakePosters()
         service = MovieIngestionService(
             movies, _FakeSeasons(), notifier, PosterService(_FakeImages(), posters),
-            cache, broadcast, channel, _FakeReengagement(),
+            cache, broadcast, channel, _FakeReengagement(), _SEO, _FakeSearchPing(),
         )
         movie = await service.ingest(
             now=_NOW,
@@ -297,7 +312,7 @@ async def test_silent_episode_is_saved_without_any_announcements() -> None:
     broadcast, channel = _FakeBroadcast(), _FakeChannel()
     service = MovieIngestionService(
         movies, _FakeSeasons([season]), notifier, PosterService(_FakeImages(), _FakePosters()),
-        cache, broadcast, channel, _FakeReengagement(),
+        cache, broadcast, channel, _FakeReengagement(), _SEO, _FakeSearchPing(),
     )
     movie = await service.ingest(
         now=_NOW,
@@ -318,7 +333,7 @@ async def test_ingest_writes_to_wishers_and_skips_them_in_broadcast() -> None:
     service = MovieIngestionService(
         _FakeMovies(), _FakeSeasons(), _FakeNotifier(),
         PosterService(_FakeImages(), _FakePosters()), _FakeCache(), broadcast, _FakeChannel(),
-        reengagement,
+        reengagement, _SEO, _FakeSearchPing(),
     )
 
     movie = await service.ingest(
@@ -328,3 +343,35 @@ async def test_ingest_writes_to_wishers_and_skips_them_in_broadcast() -> None:
 
     assert reengagement.movies == [movie]
     assert broadcast.excluded == [{5, 6}]
+
+
+async def test_every_new_movie_is_sent_to_search_engines_even_without_announcements() -> None:
+    """Режим «нигде» глушит объявления людям, но страница фильма всё равно публична."""
+    for mode in NotificationMode:
+        ping = _FakeSearchPing()
+        service = MovieIngestionService(
+            _FakeMovies(), _FakeSeasons(), _FakeNotifier(),
+            PosterService(_FakeImages(), _FakePosters()), _FakeCache(), _FakeBroadcast(),
+            _FakeChannel(), _FakeReengagement(), _SEO, ping,
+        )
+        movie = await service.ingest(
+            now=_NOW, title_kk="Барби", title_ru="Барби", categories=["kids"], description="d",
+            year=None, rating=None, notify=False, notification_mode=mode,
+            video_file_id="v", poster_bytes=b"p",
+        )
+        assert ping.urls == [f"https://qazaqcinema.kz/m/{movie.id}-barbi"]
+
+
+async def test_search_ping_failure_does_not_break_adding_a_movie() -> None:
+    movies, channel = _FakeMovies(), _FakeChannel()
+    service = MovieIngestionService(
+        movies, _FakeSeasons(), _FakeNotifier(),
+        PosterService(_FakeImages(), _FakePosters()), _FakeCache(), _FakeBroadcast(),
+        channel, _FakeReengagement(), _SEO, _FakeSearchPing(broken=True),
+    )
+    movie = await service.ingest(
+        now=_NOW, title_kk="Барби", categories=["kids"], description="d", year=None,
+        rating=None, notify=False, video_file_id="v", poster_bytes=b"p",
+    )
+    assert movies.added == [movie]
+    assert channel.posted == [movie]

@@ -57,6 +57,7 @@ from app.application.ports.repositories import (
     VideoDeliveryRepository,
 )
 from app.application.ports.riddles import PublicationGate, RiddleAnswerRepository
+from app.application.ports.search_ping import SearchPing
 from app.application.ports.security import InitDataVerifier
 from app.application.ports.session import SessionStore
 from app.application.ports.storage import PosterStorage
@@ -145,6 +146,7 @@ from app.infrastructure.db.repositories.wave import PgWaveStore
 from app.infrastructure.db.riddle_repositories import PgPublicationGate, PgRiddleAnswerRepository
 from app.infrastructure.images.cards_pillow import PillowCardRenderer
 from app.infrastructure.images.pillow import PillowImageProcessor
+from app.infrastructure.indexnow import IndexNowPing
 from app.infrastructure.music_charts import KworbCharts
 from app.infrastructure.payments.kaspi import KaspiManualProvider
 from app.infrastructure.payments.pdf_receipts import PypdfReceiptReader
@@ -225,6 +227,10 @@ class AppProvider(Provider):
     def seo_builder(self, config: AppConfig) -> SeoBuilder:
         # Стейтлес-сборщик SEO-метаданных публичных страниц (зависит лишь от адреса + @бота).
         return SeoBuilder(config.public_origin, config.bot.username)
+
+    @provide
+    def search_ping(self, config: AppConfig) -> SearchPing:
+        return IndexNowPing(config.public_origin, config.indexnow_key)
 
     @provide
     def verifier(self, config: AppConfig) -> InitDataVerifier:

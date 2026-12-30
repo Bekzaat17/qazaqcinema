@@ -14,11 +14,13 @@ from html import escape
 
 from app.application.ports.catalog_cache import CatalogCache
 from app.application.ports.repositories import MovieRepository, SeasonRepository
+from app.application.ports.search_ping import SearchPing
 from app.application.ports.telegram import TelegramNotifier
 from app.application.services.broadcast_service import BroadcastService
 from app.application.services.channel_service import ChannelService
 from app.application.services.poster_service import PosterService
 from app.application.services.reengagement_service import ReengagementService
+from app.application.services.seo_service import SeoBuilder
 from app.domain.catalog.notifications import NotificationMode
 from app.domain.entities.movie import Movie
 
@@ -36,6 +38,8 @@ class MovieIngestionService:
         broadcast: BroadcastService,
         channel: ChannelService,
         reengagement: ReengagementService,
+        seo: SeoBuilder,
+        search_ping: SearchPing,
     ) -> None:
         self._movies = movies
         self._seasons = seasons
@@ -45,6 +49,8 @@ class MovieIngestionService:
         self._broadcast = broadcast
         self._channel = channel
         self._reengagement = reengagement
+        self._seo = seo
+        self._search_ping = search_ping
 
     async def ingest(
         self,
@@ -133,6 +139,11 @@ class MovieIngestionService:
         # Сбрасываем ВЕСЬ кэш каталога (главная/чипы/страницы браузинга), иначе новинка не
         # видна до истечения TTL (invalidate чистит весь namespace catalog:*).
         await self._cache.invalidate()
+        # До выбора режима: он про объявления людям, а страница на сайте есть у каждого фильма.
+        try:
+            await self._search_ping.submit([self._seo.movie_seo(saved).canonical_url])
+        except Exception:
+            logger.exception("Не удалось сообщить поисковикам о фильме #%s", saved.id)
         mode = notification_mode
         if mode is None:
             mode = NotificationMode.ALL if notify else NotificationMode.CHANNEL_ONLY

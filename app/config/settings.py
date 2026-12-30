@@ -167,6 +167,10 @@ class AppConfig(BaseSettings):
     #   локально: http://localhost                  (http  ⟹ без TLS + polling)
     public_origin: str = "http://localhost"
 
+    # Ключ IndexNow (8–128 символов: латиница, цифры, дефис). Не секрет: сайт сам отдаёт его
+    # по /indexnow.txt. Пусто → поисковикам о новинках не сообщаем.
+    indexnow_key: str = Field(default="", pattern=r"^([A-Za-z0-9-]{8,128})?$")
+
     bot: BotConfig = Field(default_factory=BotConfig)
     db: DatabaseConfig = Field(default_factory=DatabaseConfig)
     redis: RedisConfig = Field(default_factory=RedisConfig)
