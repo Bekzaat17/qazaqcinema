@@ -1,0 +1,16 @@
+{# Блок «Жаңа түскен» главной. Сама главная — статический web/index.html, Caddy вставляет
+   этот фрагмент в неё на лету, поэтому стили карточек лежат там же, в index.html.
+
+   ⚠️ Caddy разбирает и сам фрагмент как шаблон: «двойная скобка» в названии фильма уронила бы
+   главную, поэтому фигурная скобка экранируется. #}
+{% if items %}
+<h2><a href="{{ path }}">{{ title }}</a></h2>
+<div class="fresh">
+  {% for it in items %}
+  <a href="{{ it.seo.path }}">
+    <img src="{{ it.movie.poster_url | thumb }}" alt="" width="132" height="198" loading="lazy" decoding="async" />
+    <span>{{ it.seo.heading | e | replace("{", "&#123;" | safe) }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}

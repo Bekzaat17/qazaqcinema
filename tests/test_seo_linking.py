@@ -187,3 +187,26 @@ def test_movie_page_shows_long_description_by_paragraphs() -> None:
     assert "<p>Бірінші &lt;b&gt;.</p>" in html
     assert "<p>Второй абзац.</p>" in html
     assert "<p>Қысқа.</p>" not in html
+
+
+async def test_home_block_links_to_newest_movies_and_stays_out_of_index() -> None:
+    from unittest.mock import AsyncMock
+
+    from app.api.routers.public_seo import home_new
+    from fastapi import Request
+
+    movie = _movie(247, ["disney"], "Барби <3 {{x}}")
+    catalog = AsyncMock()
+    catalog.seo_shelf.return_value = [movie]
+    request = Request({"type": "http", "method": "GET", "path": "/home-new.html"})
+    seo = SeoBuilder("https://example.org", "test_bot")
+    page = await home_new(request, catalog, seo)
+    html = bytes(page.body).decode()
+    assert f'href="{seo.movie_seo(movie).path}"' in html
+    assert 'href="/catalog/new"' in html
+    assert "Барби &lt;3 &#123;&#123;x" in html
+    assert "{{" not in html  # Caddy исполнил бы это как шаблон и уронил главную
+    assert page.headers["X-Robots-Tag"] == "noindex"
+
+    catalog.seo_shelf.return_value = []
+    assert "<h2>" not in bytes((await home_new(request, catalog, seo)).body).decode()

@@ -53,6 +53,9 @@
       .cinema-home nav a { background:#181b23;color:white;border:1px solid #343947;border-radius:14px;padding:10px 16px;text-decoration:none;font-weight:600 }
       .cinema-home nav a.primary { background:#155bc7;border-color:#2579e8 }
       .cinema-home nav a:hover { border-color:#83c8ff }
+      .cinema-home .fresh { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(104px,30%),1fr));gap:16px 12px }
+      .cinema-home .fresh a { color:#fafafa;text-decoration:none;font-size:14px;line-height:1.35;min-width:0;overflow-wrap:break-word }
+      .cinema-home .fresh img { display:block;width:100%;height:auto;aspect-ratio:2/3;object-fit:cover;border-radius:12px;background:#181b23;margin-bottom:7px }
       .cinema-home details { border-top:1px solid #313745;padding:14px 0 }
       .cinema-home summary { cursor:pointer;font-weight:600 }
     </style>
@@ -79,6 +82,7 @@
           <a href="/catalog/new">Жаңа түскен</a>
           <a href="/catalog/popular">Танымал</a>
         </nav>
+        {{httpInclude "/home-new.html"}}
         <h2>Музыка тыңдағыңыз келе ме?</h2>
         <p><a href="/music">QazaqMusic</a> бөлімінде қазақша және шетелдік әндерді
           Telegram-да тегін тыңдаңыз. <a href="/music/songs">Әнді</a> не <a href="/music/artists">орындаушыны</a> таңдаңыз

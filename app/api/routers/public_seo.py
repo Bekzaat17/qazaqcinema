@@ -11,6 +11,7 @@ Google не индексирует SPA Mini App (контент рисует JS 
   GET /catalog/<slug>  — страница-хаб: раздел (`kids`), подборка (`new`, `popular`)
                          или год (`2024`) — широкие запросы + 2-й уровень связей
   GET /sitemap.xml     — индекс карт кино и музыки
+  GET /home-new.html   — фрагмент «Жаңа түскен»: Caddy вставляет его в статическую главную
   GET /indexnow.txt    — ключ IndexNow: подтверждает, что адреса шлёт сам сайт
   GET /robots.txt      — разрешение обхода + ссылка на sitemap
   GET /llms.txt        — то же для языковых моделей: что за сайт и куда смотреть (Markdown)
@@ -122,6 +123,9 @@ _RELATED_LIMIT = 6
 _SEARCH_LIMIT = SEO_PAGE_SIZE
 # Ниже этой длины поиск не запускаем: одна буква совпадает почти со всем каталогом.
 _SEARCH_MIN_LEN = 2
+
+# Новинок на главной: полные ряды и в шесть колонок (десктоп), и в три (телефон).
+_HOME_NEW_LIMIT = 12
 
 _CATALOG_PATH = "/catalog"
 _CINEMA_MAP = "/sitemap-cinema.xml"
@@ -627,6 +631,29 @@ async def robots(config: FromDishka[AppConfig]) -> PlainTextResponse:
         f"Sitemap: {site}/sitemap.xml\n"
     )
     return PlainTextResponse(content=body)
+
+
+@router.get("/home-new.html", response_class=HTMLResponse, include_in_schema=False)
+async def home_new(
+    request: Request, catalog: FromDishka[CatalogService], seo: FromDishka[SeoBuilder]
+) -> Response:
+    """Последние фильмы ссылками для главной — самой посещаемой краулером страницы.
+
+    Своей страницей фрагмент не является, поэтому в индекс не просится.
+    """
+    fresh = COLLECTIONS["new"]
+    hub = collection_hub(fresh)
+    movies = await catalog.seo_shelf(hub, _HOME_NEW_LIMIT)
+    return _TEMPLATES.TemplateResponse(
+        request,
+        "home_new.html",
+        {
+            "title": fresh.shelf_kk,
+            "path": hub.path,
+            "items": [_CatalogItem(m, seo.movie_seo(m)) for m in movies if m.id is not None],
+        },
+        headers={"X-Robots-Tag": "noindex"},
+    )
 
 
 @router.get("/indexnow.txt", include_in_schema=False)

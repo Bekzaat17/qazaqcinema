@@ -102,6 +102,21 @@
 	handle /robots.txt {
 		reverse_proxy api:8000
 	}
+	# Блок новинок для главной. index.html подключает его через httpInclude (см. templates ниже).
+	# ⚠️ Любой сбой здесь обязан кончаться пустым ответом 200: ошибка include роняет всю
+	# страницу, а index.html — это ещё и вход в Mini App.
+	handle /home-new.html {
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 1s
+				response_header_timeout 2s
+			}
+			@bad status 3xx 4xx 5xx
+			handle_response @bad {
+				respond "" 200
+			}
+		}
+	}
 	handle /indexnow.txt {
 		reverse_proxy api:8000
 	}
@@ -142,6 +157,13 @@
 		@ui path /ui-kit /ui-kit/
 		header @ui X-Robots-Tag "noindex"
 		rewrite @ui /index.html
+		templates
 		file_server
+	}
+
+	# API не отвечает → главная без блока новинок, а не ошибка (см. /home-new.html).
+	handle_errors {
+		@fresh path /home-new.html
+		respond @fresh "" 200
 	}
 }
