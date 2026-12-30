@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, cast
 
 from sqlalchemy import ColumnElement, case, delete, false, func, literal, or_, select, update
@@ -19,7 +19,13 @@ from app.domain.catalog.popularity import FAVORITE_WEIGHT, PLAY_WEIGHT
 from app.domain.entities.movie import Movie
 from app.domain.entities.season import Season
 from app.domain.entities.series import Series
-from app.infrastructure.db.models import FavoriteModel, MovieModel, SeasonModel, SeriesModel
+from app.infrastructure.db.models import (
+    DailyMovieModel,
+    FavoriteModel,
+    MovieModel,
+    SeasonModel,
+    SeriesModel,
+)
 from app.infrastructure.db.sql import rowcount
 
 
@@ -92,17 +98,15 @@ class PgMovieRepository:
         return _movie_to_domain(model) if model else None
 
     async def list_rotation_ids(self, created_before: datetime | None = None) -> list[int]:
-        """Пул фильма дня: id ВСЕХ фильмов каталога в стабильном порядке.
+        """Пул фильма дня: id фильмов каталога в стабильном порядке.
 
         Только id, а не строки целиком: выбирать из пула — работа чистой функции
         (`domain/catalog/daily.pick_daily_id`), а карточка нужна ровно одна, и её
         достаёт `get`. На каталоге в тысячи фильмов это по-прежнему один индексный скан
         по первичному ключу, а не выгрузка витрины в память.
 
-        Порядок по id обязателен: перестановка круга детерминирована, и достаточно
-        одной «плавающей» сортировки, чтобы фильм дня менялся между запросами внутри
-        одних суток. По той же причине есть `created_before`: длина пула входит в
-        `divmod`, поэтому фильм, залитый днём, сдвинул бы сегодняшний выбор.
+        Порядок по id — чтобы выбор, засеянный сутками, был воспроизводим.
+        `created_before` отсекает новинки: они бесплатно не раздаются.
         """
         stmt = select(MovieModel.id).order_by(MovieModel.id)
         if created_before is not None:
@@ -358,6 +362,43 @@ class PgMovieRepository:
     async def count_all(self) -> int:
         stmt = select(func.count()).select_from(MovieModel)
         return int(await self._session.scalar(stmt) or 0)
+
+
+class PgDailyMovieLog:
+    """Журнал фильмов дня (порт `DailyMovieLog`)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get(self, day: date) -> int | None:
+        stmt = select(DailyMovieModel.movie_id).where(DailyMovieModel.day == day)
+        return await self._session.scalar(stmt)
+
+    async def claim(self, day: date, movie_id: int) -> int:
+        """Гонку первых запросов суток решает сама БД: PK по дню пустит только одного."""
+        await self._session.execute(
+            pg_insert(DailyMovieModel)
+            .values(day=day, movie_id=movie_id)
+            .on_conflict_do_nothing(index_elements=["day"])
+        )
+        await self._session.commit()
+        stored = await self.get(day)
+        return movie_id if stored is None else stored
+
+    async def replace(self, day: date, movie_id: int) -> None:
+        await self._session.execute(
+            pg_insert(DailyMovieModel)
+            .values(day=day, movie_id=movie_id)
+            .on_conflict_do_update(index_elements=["day"], set_={"movie_id": movie_id})
+        )
+        await self._session.commit()
+
+    async def last_shown(self) -> dict[int, date]:
+        stmt = select(DailyMovieModel.movie_id, func.max(DailyMovieModel.day)).group_by(
+            DailyMovieModel.movie_id
+        )
+        rows = await self._session.execute(stmt)
+        return {row[0]: row[1] for row in rows}
 
 
 class PgSeriesRepository:

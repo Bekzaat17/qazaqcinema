@@ -1,17 +1,17 @@
-"""Фильм дня — какой фильм сегодня открыт всем бесплатно. Чистая функция.
+"""Фильм дня — какой фильм сегодня открыт всем бесплатно. Чистые функции.
 
 Hero главной И ЕСТЬ фильм дня: лучшее место экрана обещает конкретное — вот это кино
 сегодня можно посмотреть бесплатно. Курируемая карточка на этом месте упиралась в
 пэйволл и не обещала ничего.
 
-Выбор **детерминированный по суткам**, а не `random` на запрос: главная кэшируется и
-одна на всех — случайность «на запрос» давала бы разным людям разный фильм дня, а F5
-менял бы бесплатное кино под рукой. Один и тот же день всегда даёт один и тот же фильм.
+Правил два. Новинки 30 суток бесплатно не раздаются (`rotation_cutoff`): они — главный
+повод купить подписку. И фильмы не повторяются, пока в пуле есть не показанные; когда
+показаны все, выходит тот, кого не было дольше всех.
 
-Перестановка на круг (`Random(cycle).shuffle`), а не выбор наугад: внутри круга длиной
-в каталог фильмы не повторяются — порядок выглядит случайным, но «два дня подряд одно и
-то же» невозможно. Каталог пополнился → длина круга изменилась → порядок пересобрался;
-это нормально, единственный инвариант — стабильность ВНУТРИ суток.
+Раньше повторов избегала перестановка круга по номеру суток, без памяти о показах. Она
+держалась на неизменной длине каталога, а каждая заливка пересобирала порядок заново — и
+один фильм выходил трижды за квартал. Поэтому теперь показы записываются
+(`DailyMovieLog`), и запись же держит фильм неизменным внутри суток.
 
 Граница суток — **местная полночь (Asia/Almaty)**, а не UTC: «сегодня бесплатно» человек
 читает по своим часам, и таймер «қалды» обязан сходиться с его вечером. Контейнеры живут
@@ -20,27 +20,25 @@ Hero главной И ЕСТЬ фильм дня: лучшее место эк�
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime, time, timedelta
 from random import Random
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Asia/Almaty")
 
-
-def day_index(now: datetime) -> int:
-    """Порядковый номер МЕСТНЫХ суток — ключ выбора и ключ кэша главной."""
-    return now.astimezone(TZ).date().toordinal()
+# Сколько суток с заливки фильм считается новинкой и в ротацию не входит.
+NEW_RELEASE_DAYS = 30
 
 
-def day_start(now: datetime) -> datetime:
-    """Начало текущих МЕСТНЫХ суток — граница пула фильма дня.
+def local_day(now: datetime) -> date:
+    """МЕСТНЫЕ сутки — ключ журнала фильмов дня."""
+    return now.astimezone(TZ).date()
 
-    В выбор идут только фильмы, добавленные ДО неё. Иначе залитая днём новинка меняла бы
-    длину каталога, а с ней — и `divmod`, то есть бесплатное кино подменялось бы прямо
-    под руками у зрителя (проверено: +1 фильм к 158 сдвигает выбор с id 77 на id 35).
-    Новинка входит в ротацию со следующих суток; нужна сегодня — есть `/daily <id>`.
-    """
-    return datetime.combine(now.astimezone(TZ).date(), time.min, tzinfo=TZ)
+
+def rotation_cutoff(now: datetime) -> datetime:
+    """В ротацию идут фильмы, залитые РАНЬШЕ этого момента."""
+    return now - timedelta(days=NEW_RELEASE_DAYS)
 
 
 def free_until(now: datetime) -> datetime:
@@ -49,15 +47,19 @@ def free_until(now: datetime) -> datetime:
     Отдаём наружу (в DTO главной), чтобы обратный отсчёт на фронте не пересчитывал
     часовой пояс сам: правило суток живёт в одном месте — здесь.
     """
-    tomorrow = (now.astimezone(TZ) + timedelta(days=1)).date()
-    return datetime.combine(tomorrow, time.min, tzinfo=TZ)
+    return datetime.combine(local_day(now) + timedelta(days=1), time.min, tzinfo=TZ)
 
 
-def pick_daily_id(ids: list[int], now: datetime) -> int | None:
-    """id фильма дня из пула (все фильмы каталога, порядок стабильный). Пусто → None."""
+def pick_daily_id(
+    ids: Sequence[int], last_shown: Mapping[int, date], day: date
+) -> int | None:
+    """id фильма дня: случайный из не показанных, иначе — показанный раньше всех.
+
+    Случайность засеяна сутками: один и тот же день при тех же данных даёт один ответ.
+    """
     if not ids:
         return None
-    cycle, position = divmod(day_index(now), len(ids))
-    order = list(ids)
-    Random(cycle).shuffle(order)
-    return order[position]
+    unseen = [movie_id for movie_id in ids if movie_id not in last_shown]
+    if unseen:
+        return Random(day.toordinal()).choice(unseen)
+    return min(ids, key=lambda movie_id: (last_shown[movie_id], movie_id))

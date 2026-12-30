@@ -25,7 +25,7 @@ from app.application.ports.repositories import SortDir, SortField
 from app.application.services.catalog_service import CatalogService
 from app.application.services.playback_service import PlaybackOutcome, PlaybackService
 from app.application.services.referral_service import ReferralService
-from app.domain.catalog.daily import day_index
+from app.domain.catalog.daily import local_day
 from app.domain.catalog.search import suggestion
 from app.domain.entities.user import User
 
@@ -131,14 +131,14 @@ async def catalog_home(
     на бэке), кладём в кэш. Инвалидируется при `/add`. Определён ДО `/{movie_id}`.
     Отдаём сырой `Response`, чтобы на хите не пересериализовывать кэш.
 
-    В ключе — номер МЕСТНЫХ суток (`daily.day_index`, Asia/Almaty): hero = фильм дня и
+    В ключе — дата МЕСТНЫХ суток (`daily.local_day`, Asia/Almaty): hero = фильм дня и
     меняется в местную полночь, а без этого смена ждала бы TTL (до 10 минут «вчерашней»
     главной). Считать день по UTC нельзя — ключ переключался бы в 05:00 по Казахстану,
     расходясь с тем, что пускает `PlaybackService`. Живых ключей максимум два — вчерашний
     добивает свой TTL и уходит сам.
     """
     now = datetime.now(UTC)
-    key = f"home:{day_index(now)}"
+    key = f"home:{local_day(now)}"
     cached = await cache.get(key)
     if cached is not None:
         return Response(content=cached, media_type="application/json")

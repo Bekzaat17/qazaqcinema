@@ -26,7 +26,7 @@ from app.application.ports.content import (
     PostLogRepository,
     QuizAnswerRepository,
 )
-from app.application.ports.daily_pin import DailyPin
+from app.application.ports.daily_log import DailyMovieLog
 from app.application.ports.discussion import DiscussionGroup
 from app.application.ports.images import ImageProcessor
 from app.application.ports.lock import Lock
@@ -108,7 +108,6 @@ from app.infrastructure.analytics.admin_filter import (
 )
 from app.infrastructure.cache.broadcast import RedisBroadcastQueue
 from app.infrastructure.cache.catalog import RedisCatalogCache
-from app.infrastructure.cache.daily_pin import RedisDailyPin
 from app.infrastructure.cache.lock import RedisLock
 from app.infrastructure.cache.membership import CachedChannelMembership
 from app.infrastructure.cache.rate_limiter import RedisRateLimiter
@@ -121,6 +120,7 @@ from app.infrastructure.db.content_repositories import (
 from app.infrastructure.db.engine import create_engine, create_sessionmaker
 from app.infrastructure.db.repositories import (
     PgChannelMemberEventRepository,
+    PgDailyMovieLog,
     PgDailyReportRepository,
     PgFavoriteRepository,
     PgMilestoneRepository,
@@ -215,12 +215,6 @@ class AppProvider(Provider):
         # Cache-aside каталога: namespace catalog:* (home/categories/browse),
         # инвалидация на /add чистит весь namespace.
         return RedisCatalogCache(redis)
-
-    @provide
-    def daily_pin(self, redis: Redis) -> DailyPin:
-        # Закреп фильма дня админом (`/daily <id>`): ключ с TTL до местной полуночи.
-        # Fail-open: Redis лёг → закрепа нет → работает обычная ротация.
-        return RedisDailyPin(redis)
 
     @provide
     def broadcast_queue(self, redis: Redis) -> BroadcastQueue:
@@ -341,6 +335,7 @@ class RequestProvider(Provider):
     channel_members_repo = provide(
         PgChannelMemberEventRepository, provides=ChannelMemberEventRepository
     )
+    daily_movie_log = provide(PgDailyMovieLog, provides=DailyMovieLog)
     milestones_repo = provide(PgMilestoneRepository, provides=MilestoneRepository)
     content_repo = provide(PgContentRepository, provides=ContentRepository)
     post_log_repo = provide(PgPostLogRepository, provides=PostLogRepository)

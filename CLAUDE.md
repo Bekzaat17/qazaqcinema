@@ -54,7 +54,7 @@ app/
   application/
     ports/             # Protocol: repositories, payments, telegram, security, session, lock,
                        #   rate_limit, catalog_cache, broadcast, storage, images, channel,
-                       #   discussion, content, cards, daily_pin
+                       #   discussion, content, cards, daily_log
     services/          # use-cases (auth, catalog, playback, subscription, payment, stars,
                        #   moderation, ingestion, series, broadcast, favorite, support, activity,
                        #   analytics, milestone, daily, seo, channel, content_posting,
@@ -62,7 +62,7 @@ app/
   infrastructure/
     db/                # models (ORM), engine, sql, content_repositories, content_codec,
                        #   repositories/ (catalog, users, payments, analytics)
-    cache/             # Redis: session, catalog, lock, rate_limiter, broadcast (очередь), daily_pin
+    cache/             # Redis: session, catalog, lock, rate_limiter, broadcast (очередь)
     telegram/          # init_data (HMAC), notifier, channel (публикатор), discussion (группа),
                        #   media (фото с диска: канал и рассылка)
     payments/          # kaspi (ручной чек), stars
@@ -187,14 +187,18 @@ Git: коммитить и пушить прямо в `main`, без фича-в
   только как og:image для старых фильмов; шага баннера в визарде нет.
 
 ### Фильм дня
-- Hero главной = фильм дня, бесплатный для всех. Выбор — чистая функция
-  `domain/catalog/daily.pick_daily_id`: детерминированный по МЕСТНЫМ суткам (Asia/Almaty),
-  перестановка внутри круга (каждый фильм ровно раз за круг), пул — весь каталог.
+- Hero главной = фильм дня, бесплатный для всех. Правило — чистая функция
+  `domain/catalog/daily.pick_daily_id`: случайный из ещё НЕ показанных, а когда показаны
+  все — тот, кого не было дольше всех. Сутки МЕСТНЫЕ (Asia/Almaty).
+- Пул — фильмы старше 30 суток с заливки (`NEW_RELEASE_DAYS`): новинки продают подписку и
+  бесплатно не раздаются.
+- Показы пишутся в `daily_movies` (день → фильм, порт `DailyMovieLog`). Первый запрос суток
+  выбирает и записывает, остальные читают — поэтому заливка днём фильм дня не меняет.
 - Источник правды один на витрину и выдачу — `DailyMovieService`. Порядок оснований в
   `PlaybackService`: подписка → фильм дня → свой подарок → захват подарка → пэйволл.
   Фильм дня подарок не тратит; событие `daily_play`.
-- Закреп админом `/daily <id>` — порт `DailyPin` (Redis, живёт до местной полуночи, снимается
-  сам). Срок бесплатности считает бэк (`hero_free_until`), фронт только форматирует.
+- Закреп админом `/daily <id>` — перезапись строки за сегодня: обходит отсечку в 30 суток
+  и считается показом. Срок бесплатности считает бэк (`hero_free_until`), фронт только форматирует.
 
 ### Недельный бесплатный выбор (в работе)
 - Приходит на смену одноразовому подарку: один фильм бесплатно на ОБЩЕЕ для всех окно —

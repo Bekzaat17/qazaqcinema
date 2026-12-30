@@ -17,6 +17,7 @@ from app.infrastructure.db.models import (
 )
 from app.infrastructure.db.repositories import (
     PgChannelMemberEventRepository,
+    PgDailyMovieLog,
     PgDailyReportRepository,
     PgMilestoneRepository,
     PgMovieRepository,
@@ -140,22 +141,36 @@ async def test_movie_search_still_finds_long_title_typos(session: AsyncSession) 
     assert [m.title_kk for m in await repo.search("гарфилт")] == ["Гарфилд"]
 
 
-async def test_movie_rotation_pool_is_the_whole_catalog_in_stable_order(
+async def test_movie_rotation_pool_is_ordered_and_cuts_off_new_releases(
     session: AsyncSession,
 ) -> None:
-    """Пул фильма дня — ВЕСЬ каталог, отсортированный по id.
-
-    Фильтра по баннеру тут нет намеренно: hero строится и из постера, а отбор «только с
-    баннером» урезал бы пул втрое. Порядок обязан быть стабильным — перестановка круга
-    детерминирована, и «плавающая» сортировка меняла бы фильм дня между запросами.
-    """
+    """Фильтра по баннеру нет намеренно: hero строится и из постера."""
     repo = PgMovieRepository(session)
-    with_banner = _movie("Баннері бар", "disney", "f1")
-    with_banner.hero_image_url = "/posters/hero1.jpg"
-    first = await repo.add(with_banner)
-    second = await repo.add(_movie("Баннерсіз", "anime", "f2"))  # hero_image_url = NULL
+    first = await repo.add(_movie("Бірінші", "disney", "f1"))
+    second = await repo.add(_movie("Екінші", "anime", "f2"))
 
     assert await repo.list_rotation_ids() == [first.id, second.id]
+    assert await repo.list_rotation_ids(datetime.now(UTC) - timedelta(days=30)) == []
+
+
+async def test_daily_movie_log_keeps_the_first_choice_until_replaced(
+    session: AsyncSession,
+) -> None:
+    movies = PgMovieRepository(session)
+    first = (await movies.add(_movie("Бірінші", "disney", "f1"))).id
+    second = (await movies.add(_movie("Екінші", "anime", "f2"))).id
+    assert first and second
+    log = PgDailyMovieLog(session)
+    day = date(2026, 8, 19)
+    assert await log.get(day) is None
+
+    assert await log.claim(day, first) == first
+    assert await log.claim(day, second) == first  # проигравший гонку получает чужой выбор
+    await log.replace(day, second)
+    assert await log.get(day) == second
+
+    await log.claim(day + timedelta(days=3), second)
+    assert await log.last_shown() == {second: day + timedelta(days=3)}
 
 
 def _rated(title_kk: str, file_id: str, rating: float | None) -> Movie:

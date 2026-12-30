@@ -337,6 +337,17 @@ class PaymentRequestModel(Base):
     )
 
 
+class DailyMovieModel(Base):
+    """Журнал фильмов дня — см. `application/ports/daily_log`. Одна строка на местные сутки."""
+
+    __tablename__ = "daily_movies"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    movie_id: Mapped[int] = mapped_column(
+        ForeignKey("movies.id", ondelete="CASCADE"), index=True
+    )
+
+
 class DailyReportModel(Base):
     """Ежедневный снимок `domain/analytics/report.DailyReport` — один на сутки.
 

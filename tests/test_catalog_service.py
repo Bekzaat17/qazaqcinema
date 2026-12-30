@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from app.application.services.catalog_service import (
     CATALOG_PAGE_MAX,
@@ -17,7 +17,7 @@ from app.application.services.catalog_service import (
     CatalogService,
 )
 from app.application.services.daily_service import DailyMovieService
-from app.domain.catalog.daily import day_index, free_until
+from app.domain.catalog.daily import free_until, local_day
 from app.domain.entities.movie import Movie
 from app.domain.seo.hubs import Hub, resolve_hub
 
@@ -134,18 +134,23 @@ class _FakeMovies:
         return self._parts
 
 
-class _NoPin:
-    """Закрепа админом нет — обычная ротация (её и проверяют тесты витрины)."""
+class _FakeLog:
+    """Журнал фильмов дня в памяти."""
 
-    def __init__(self, movie_id: int | None = None) -> None:
-        self.movie_id = movie_id
-        self.pinned: list[tuple[int, int, int]] = []
+    def __init__(self, days: dict[date, int] | None = None) -> None:
+        self.days = dict(days or {})
 
-    async def get(self, day: int) -> int | None:
-        return self.movie_id
+    async def get(self, day: date) -> int | None:
+        return self.days.get(day)
 
-    async def set(self, day: int, movie_id: int, ttl_seconds: int) -> None:
-        self.pinned.append((day, movie_id, ttl_seconds))
+    async def claim(self, day: date, movie_id: int) -> int:
+        return self.days.setdefault(day, movie_id)
+
+    async def replace(self, day: date, movie_id: int) -> None:
+        self.days[day] = movie_id
+
+    async def last_shown(self) -> dict[int, date]:
+        return {movie_id: day for day, movie_id in sorted(self.days.items())}
 
 
 class _NoCache:
@@ -157,8 +162,8 @@ class _NoCache:
     async def invalidate(self) -> None: ...
 
 
-def _daily(repo: _FakeMovies, pin: _NoPin | None = None) -> DailyMovieService:
-    return DailyMovieService(repo, pin or _NoPin(), _NoCache())  # type: ignore[arg-type]
+def _daily(repo: _FakeMovies, log: _FakeLog | None = None) -> DailyMovieService:
+    return DailyMovieService(repo, log or _FakeLog(), _NoCache())  # type: ignore[arg-type]
 
 
 def _service(repo: _FakeMovies) -> CatalogService:
@@ -225,7 +230,7 @@ async def test_hero_is_the_daily_movie_from_the_whole_catalog() -> None:
     """Пул — весь каталог, а не только фильмы с баннером: hero живёт и на постере."""
     pool = [_movie(mid) for mid in (1, 2, 3, 4)]
     service = _service(_FakeMovies(pool=pool))
-    start = _NOW + timedelta(days=-day_index(_NOW) % len(pool))
+    start = _NOW
 
     picks = [await service.get_hero(start + timedelta(days=offset)) for offset in range(4)]
     ids = [movie.id for movie in picks if movie is not None]
@@ -259,55 +264,70 @@ async def test_category_counts_orders_canonically() -> None:
     assert result == [("disney", 5), ("anime", 3), ("zzz_unknown", 2)]
 
 
-async def test_pinned_movie_beats_the_rotation_for_today() -> None:
-    """Админ закрепил фильм командой /daily → сегодня hero именно он, ротация подождёт."""
-    repo = _FakeMovies(pool=[_movie(mid) for mid in (1, 2, 3, 4)])
-    rotated = await _daily(repo).today_id(_NOW)
-    service = CatalogService(repo, _daily(repo, _NoPin(movie_id=3)))  # type: ignore[arg-type]
+async def test_pinned_movie_replaces_todays_choice_even_if_it_is_new() -> None:
+    """`/daily <id>` — осознанный жест админа: перебивает выбор и отсечку новинок."""
+    old = _movie(1, created_at=_NOW - timedelta(days=90))
+    service = _daily(_FakeMovies(pool=[old, _movie(2, created_at=_NOW)]))
+    assert await service.today_id(_NOW) == 1
 
-    hero = await service.get_hero(_NOW)
+    assert await service.pin_today(2, _NOW) is not None
 
-    assert hero is not None and hero.id == 3
-    assert rotated != 3  # именно закреп, а не совпадение с ротацией
+    assert await service.today_id(_NOW) == 2
+    assert await service.today_id(_NOW + timedelta(days=1)) == 1  # дальше — ротация
 
 
 async def test_pinning_a_missing_movie_changes_nothing() -> None:
     """Опечатка в ID не должна оставлять главную без фильма дня."""
-    repo = _FakeMovies(pool=[_movie(1)])
-    pin = _NoPin()
+    log = _FakeLog()
 
-    assert await _daily(repo, pin).pin_today(999, _NOW) is None
-    assert pin.pinned == []  # ничего не закрепили
+    assert await _daily(_FakeMovies(pool=[_movie(1)]), log).pin_today(999, _NOW) is None
+    assert log.days == {}
 
 
-async def test_uploading_a_movie_today_does_not_change_todays_free_film() -> None:
-    """Заливка новинки НЕ подменяет сегодняшнее бесплатное кино.
+async def test_changing_the_catalog_does_not_change_todays_free_film() -> None:
+    """Пул вырос посреди дня — зритель, видевший «Тегін көру», не должен получить пэйволл."""
+    long_ago = _NOW - timedelta(days=60)
+    repo = _FakeMovies(pool=[_movie(mid, created_at=long_ago) for mid in (1, 2, 3, 4)])
+    service = _daily(repo)
+    before = await service.today_id(_NOW)
 
-    Длина каталога входит в `divmod`, поэтому раньше каждый залитый днём фильм сдвигал
-    выбор: зритель, минуту назад видевший «Тегін көру», получил бы на том же фильме
-    пэйволл. Новинка входит в ротацию со следующих суток.
-    """
-    old = [_movie(mid) for mid in (1, 2, 3, 4)]
-    for movie in old:
-        movie.created_at = _NOW - timedelta(days=5)
-    repo = _FakeMovies(pool=old)
-    before = await _daily(repo).today_id(_NOW)
+    repo._pool.extend(_movie(mid, created_at=long_ago) for mid in range(5, 30))
 
-    fresh = _movie(5)
-    fresh.created_at = _NOW  # залит уже сегодня
-    repo._pool.append(fresh)
+    assert await service.today_id(_NOW) == before
 
-    assert await _daily(repo).today_id(_NOW) == before
+
+async def test_new_releases_stay_out_of_the_rotation_for_30_days() -> None:
+    """Новинка 30 суток не раздаётся бесплатно, а потом выходит как ещё не показанная."""
+    old = [_movie(mid, created_at=_NOW - timedelta(days=90)) for mid in (1, 2, 3)]
+    service = _daily(_FakeMovies(pool=[*old, _movie(4, created_at=_NOW)]))
+
+    picks = [await service.today_id(_NOW + timedelta(days=day)) for day in range(32)]
+
+    assert 4 not in picks[:31]
+    assert picks[31] == 4
+
+
+async def test_movies_do_not_repeat_while_the_catalog_grows() -> None:
+    """Прежняя ротация пересобирала порядок при каждой заливке — и фильмы повторялись."""
+    repo = _FakeMovies(
+        pool=[_movie(mid, created_at=_NOW - timedelta(days=90)) for mid in range(1, 21)]
+    )
+    service = _daily(repo)
+    picks = []
+    for day in range(20):
+        repo._pool.append(_movie(100 + day, created_at=_NOW - timedelta(days=60)))
+        picks.append(await service.today_id(_NOW + timedelta(days=day)))
+
+    assert len(set(picks)) == 20
 
 
 async def test_brand_new_catalog_still_has_a_film_of_the_day() -> None:
-    """Все фильмы залиты сегодня → отсечка оставила бы пустой пул и пустую главную."""
-    today_only = [_movie(mid) for mid in (1, 2)]
-    for movie in today_only:
-        movie.created_at = _NOW
-    repo = _FakeMovies(pool=today_only)
+    """Все фильмы — новинки → отсечка оставила бы пустой пул и пустую главную."""
+    repo = _FakeMovies(pool=[_movie(mid, created_at=_NOW) for mid in (1, 2)])
+    log = _FakeLog()
 
-    assert await _daily(repo).today_id(_NOW) in (1, 2)
+    assert await _daily(repo, log).today_id(_NOW) in (1, 2)
+    assert local_day(_NOW) in log.days
 
 
 # ── публичные SEO-страницы ────────────────────────────────────────────────────

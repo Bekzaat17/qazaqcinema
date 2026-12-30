@@ -19,6 +19,7 @@ from app.infrastructure.db.repositories.analytics import (
     PgUserEventRepository,
 )
 from app.infrastructure.db.repositories.catalog import (
+    PgDailyMovieLog,
     PgFavoriteRepository,
     PgMovieRepository,
     PgSeasonRepository,
@@ -32,6 +33,7 @@ from app.infrastructure.db.repositories.users import PgUserRepository
 
 __all__ = [
     "PgChannelMemberEventRepository",
+    "PgDailyMovieLog",
     "PgDailyReportRepository",
     "PgFavoriteRepository",
     "PgMilestoneRepository",
